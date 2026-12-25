@@ -148,6 +148,8 @@ class WorktreeGuard:
         (repo_path / ".gitignore").write_text(_DEFAULT_GITIGNORE, encoding="utf-8")
         (repo_path / "src").mkdir(exist_ok=True)
         (repo_path / "tests").mkdir(exist_ok=True)
+        (repo_path / "src" / ".gitkeep").write_text("", encoding="utf-8")
+        (repo_path / "tests" / ".gitkeep").write_text("", encoding="utf-8")
 
         cp = _run_git(repo_path, ["init", "-b", "main"], ceiling_dirs=(repo_path.parent,))
         if cp.returncode != 0:

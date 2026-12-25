@@ -113,15 +113,11 @@ def resolve_executable(executable: str) -> str:
 
 
 def build_safe_argv(argv: list[str]) -> list[str]:
-    """解析首元素并在 Windows 上安全包装 .cmd/.bat，全程禁止自由字符串 shell 拼接。"""
+    """解析首元素完整路径（兼容 Windows 含空格路径的 .cmd/.bat），全程禁止 shell=True。"""
     if not argv:
         raise ValueError("argv 不能为空")
     resolved = resolve_executable(argv[0])
-    args = [resolved, *argv[1:]]
-    if os.name == "nt" and resolved.lower().endswith((".cmd", ".bat")):
-        comspec = os.environ.get("COMSPEC", "cmd.exe")
-        return [comspec, "/d", "/s", "/c", resolved, *argv[1:]]
-    return args
+    return [resolved, *argv[1:]]
 
 
 class _WinJobObject:
