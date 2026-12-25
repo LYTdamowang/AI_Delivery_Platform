@@ -1,0 +1,37 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+
+# Local secrets & runtime data (must stay outside repo in DATA_ROOT)
+.env
+.env.*
+!.env.example
+bootstrap.local.json
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+workspaces/
+data/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
