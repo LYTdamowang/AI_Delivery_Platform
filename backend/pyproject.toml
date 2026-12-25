@@ -1,0 +1,11 @@
+[project]
+name = "ai-delivery-platform-backend"
+version = "2.0.0"
+description = "AI Delivery Platform V2.0 Backend Control Plane"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-q"
