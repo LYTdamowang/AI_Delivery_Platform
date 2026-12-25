@@ -1,0 +1,204 @@
+"""项目管理与多格式无损需求摄入 API（FR-01 / FR-03 / P-08）。"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+
+from app.core.database import db_manager
+from app.core.storage import storage_manager, to_posix_rel
+from app.models import ActionInboxItem, Artifact, Project, Task
+from app.services.document_ingestor import (
+    ScannedDocumentEmptyError,
+    UnsupportedDocumentError,
+    ingest_requirement_bytes,
+    ingest_requirement_text,
+    list_project_tocs,
+)
+from app.services.event_bus import event_bus
+from app.services.worktree_guard import worktree_guard
+
+router = APIRouter(prefix="/projects")
+
+
+class ProjectCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    autonomy_mode: str = "auto_pilot"  # auto_pilot | milestone_gated | step_by_step
+    showcase_profile: str = "web_app"  # web_app | mobile_app | backend_api | cli_or_agent
+    priority: int = 0
+    requirement_text: str = ""
+
+
+class RequirementTextRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    filename: str = "requirement.md"
+
+
+def _slugify(name: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9]+", "-", name).strip("-").lower()
+    return s[:64] or "project"
+
+
+def _project_dict(p: Project) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "name": p.name,
+        "slug": p.slug,
+        "lifecycle_status": p.lifecycle_status,
+        "current_phase": p.current_phase,
+        "autonomy_mode": p.autonomy_mode,
+        "showcase_profile": p.showcase_profile,
+        "priority": p.priority,
+        "repo_rel_path": p.repo_rel_path,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+        "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+    }
+
+
+@router.get("/overview")
+def projects_overview() -> dict[str, Any]:
+    with db_manager.session() as db:
+        projects = db.query(Project).order_by(Project.id.desc()).all()
+        pids = [p.id for p in projects]
+        task_counts: dict[int, int] = {}
+        inbox_counts: dict[int, int] = {}
+        art_counts: dict[int, int] = {}
+        if pids:
+            for pid, cnt in db.query(Task.project_id, func.count(Task.id)).filter(Task.project_id.in_(pids)).group_by(Task.project_id).all():
+                task_counts[pid] = int(cnt)
+            for pid, cnt in (
+                db.query(ActionInboxItem.project_id, func.count(ActionInboxItem.id))
+                .filter(ActionInboxItem.project_id.in_(pids), ActionInboxItem.status == "open")
+                .group_by(ActionInboxItem.project_id)
+                .all()
+            ):
+                inbox_counts[pid] = int(cnt)
+            for pid, cnt in db.query(Artifact.project_id, func.count(Artifact.id)).filter(Artifact.project_id.in_(pids)).group_by(Artifact.project_id).all():
+                art_counts[pid] = int(cnt)
+        return {
+            "total": len(projects),
+            "items": [
+                {
+                    **_project_dict(p),
+                    "task_count": task_counts.get(p.id, 0),
+                    "open_inbox_count": inbox_counts.get(p.id, 0),
+                    "artifact_count": art_counts.get(p.id, 0),
+                }
+                for p in projects
+            ],
+        }
+
+
+@router.post("", status_code=201)
+def create_project(payload: ProjectCreateRequest) -> dict[str, Any]:
+    slug = _slugify(payload.name)
+    with db_manager.session() as db:
+        proj = Project(
+            name=payload.name.strip(),
+            slug=slug,
+            autonomy_mode=payload.autonomy_mode,
+            showcase_profile=payload.showcase_profile,
+            priority=payload.priority,
+            repo_rel_path="pending",
+        )
+        db.add(proj)
+        db.flush()
+        repo_path = worktree_guard.init_project_repo(proj.id, slug)
+        proj.repo_rel_path = to_posix_rel(repo_path, storage_manager.data_root)
+        db.commit()
+        db.refresh(proj)
+
+    event_bus.publish(
+        "project.created",
+        f"创建项目「{proj.name}」并初始化隔离 Git 仓库",
+        project_id=proj.id,
+        actor="platform",
+        why_reason=f"巡航模式={proj.autonomy_mode}，展示形态={proj.showcase_profile}",
+        next_action="上传需求文档或输入需求文本启动分析",
+        details={"repo_rel_path": proj.repo_rel_path},
+    )
+
+    if payload.requirement_text.strip():
+        ingest_requirement_text(proj, payload.requirement_text.strip())
+    return _project_dict(proj)
+
+
+@router.get("/{project_id}")
+def get_project(project_id: int) -> dict[str, Any]:
+    with db_manager.session() as db:
+        proj = db.get(Project, project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail="项目不存在")
+        data = _project_dict(proj)
+    data["tocs"] = list_project_tocs(project_id)
+    return data
+
+
+@router.post("/{project_id}/requirements/text")
+def submit_requirement_text(project_id: int, payload: RequirementTextRequest) -> dict[str, Any]:
+    with db_manager.session() as db:
+        proj = db.get(Project, project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail="项目不存在")
+    res = ingest_requirement_text(proj, payload.text, payload.filename)
+    event_bus.publish(
+        "requirement.ingested",
+        f"已无损摄入文本需求（{res.total_chars} 字 / {res.section_count} 章）",
+        project_id=project_id,
+        actor="DocumentIngestor",
+        why_reason="提交原始需求文本并建立章节 TOC 索引",
+        next_action="可启动需求分析或继续上传补充文档",
+        details={"doc_id": res.doc_id, "raw_rel_path": res.raw_rel_path},
+    )
+    return {
+        "doc_id": res.doc_id,
+        "raw_rel_path": res.raw_rel_path,
+        "extracted_rel_path": res.extracted_rel_path,
+        "total_chars": res.total_chars,
+        "section_count": res.section_count,
+    }
+
+
+@router.post("/{project_id}/requirements/upload")
+async def upload_requirement_file(project_id: int, file: UploadFile = File(...)) -> dict[str, Any]:
+    with db_manager.session() as db:
+        proj = db.get(Project, project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail="项目不存在")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=422, detail="上传文件为空")
+    try:
+        res = ingest_requirement_bytes(proj, file.filename or "requirement.md", content)
+    except (UnsupportedDocumentError, ScannedDocumentEmptyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    event_bus.publish(
+        "requirement.ingested",
+        f"已无损摄入需求文件「{file.filename}」（{res.total_chars} 字 / {res.section_count} 章）",
+        project_id=project_id,
+        actor="DocumentIngestor",
+        why_reason="离线提取 Markdown 副产物并构建 TOC 索引，杜绝静默截断",
+        next_action="可查看章节 TOC 或启动 Agent 读取分析",
+        details={"doc_id": res.doc_id, "raw_rel_path": res.raw_rel_path, "is_image": res.is_image},
+    )
+    return {
+        "doc_id": res.doc_id,
+        "raw_rel_path": res.raw_rel_path,
+        "extracted_rel_path": res.extracted_rel_path,
+        "total_chars": res.total_chars,
+        "section_count": res.section_count,
+        "is_image": res.is_image,
+    }
+
+
+@router.get("/{project_id}/requirements/toc")
+def get_requirement_tocs(project_id: int) -> dict[str, Any]:
+    with db_manager.session() as db:
+        if db.get(Project, project_id) is None:
+            raise HTTPException(status_code=404, detail="项目不存在")
+    return {"project_id": project_id, "documents": list_project_tocs(project_id)}

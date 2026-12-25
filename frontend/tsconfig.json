@@ -13,7 +13,13 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "paths": {
+      "@tanstack/react-query": ["src/lib/query.tsx"],
+      "react-router-dom": ["src/lib/router.tsx"],
+      "lucide-react": ["src/lib/icons.tsx"]
+    }
   },
   "include": ["src"]
 }

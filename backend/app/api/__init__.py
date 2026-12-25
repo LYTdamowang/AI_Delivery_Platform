@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api import health, stream, system
+from app.api import codex_settings, health, inbox, projects, runs, stream, system
 
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["health"])
 api_router.include_router(system.router, tags=["system"])
+api_router.include_router(codex_settings.router, tags=["codex"])
+api_router.include_router(inbox.router, tags=["inbox"])
+api_router.include_router(projects.router, tags=["projects"])
+api_router.include_router(runs.router, tags=["runs"])
 api_router.include_router(stream.router, tags=["events"])

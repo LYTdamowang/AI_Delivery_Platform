@@ -1,5 +1,9 @@
-import { Activity, ShieldCheck } from 'lucide-react';
+import { FormEvent, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Activity, ArrowRight, Plus, ShieldCheck } from 'lucide-react';
+import { useCreateProject, useProjectsOverview } from '../api/m1';
 import { useHealth, useRecentEvents, useStorageStatus } from '../api/system';
+import ActionInboxPanel from '../components/inbox/ActionInboxPanel';
 import type { PlatformEvent } from '../types/system';
 
 interface InboxAndBoardPageProps {
@@ -15,30 +19,65 @@ function mergeEvents(live: PlatformEvent[], history: PlatformEvent[]): PlatformE
 export default function InboxAndBoardPage({ liveEvents }: InboxAndBoardPageProps) {
   const { data: health } = useHealth();
   const { data: storage } = useStorageStatus();
+  const { data: overview } = useProjectsOverview();
   const { data: history = [] } = useRecentEvents(30);
+  const createMut = useCreateProject();
+  const [name, setName] = useState('');
+
   const events = mergeEvents(liveEvents, history);
+  const projects = overview?.items ?? [];
+
+  const onCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    await createMut.mutateAsync({
+      name: name.trim(),
+      autonomy_mode: 'auto_pilot',
+      showcase_profile: 'web_app',
+    });
+    setName('');
+  };
 
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight">全局收件箱与多项目看板</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Agent 流水线自主交付为主，仅在阻塞盲区、高危审批、熔断与终验时汇聚待办至此处。
-        </p>
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">全局收件箱与多项目看板</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Agent 流水线自主交付为主，仅在阻塞盲区、高危审批、熔断与终验时汇聚待办至此处。
+          </p>
+        </div>
+        <form onSubmit={onCreate} className="flex gap-2">
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="新建项目名称"
+            className="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+          />
+          <button
+            type="submit"
+            disabled={createMut.isPending || !name.trim()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:bg-slate-300"
+          >
+            <Plus className="w-4 h-4" />
+            <span>新建项目</span>
+          </button>
+        </form>
       </header>
+
+      <ActionInboxPanel />
 
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="text-xs text-slate-500">当前里程碑基线</div>
-          <div className="mt-1.5 flex items-center gap-2 font-semibold text-lg">
+          <div className="mt-1.5 flex items-center gap-2 font-semibold text-base">
             <ShieldCheck className="w-5 h-5 text-emerald-600" />
-            <span>M0 物理隔离与防坑内核</span>
+            <span>M1 无损上下文与 Codex 运行时</span>
           </div>
           <div className="text-xs text-slate-500 mt-2">
-            11 表 Alembic 架构 · Job Object / Process Group · Worktree 硬校验
+            Word/PDF/Excel TOC · 10 工具 MCP · 智能分级审批
           </div>
         </div>
-
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="text-xs text-slate-500">运行数据根目录（物理隔离）</div>
           <div className="mt-1.5 font-mono text-xs text-slate-900 break-all">
@@ -48,15 +87,35 @@ export default function InboxAndBoardPage({ liveEvents }: InboxAndBoardPageProps
             活跃受管子进程：{health?.active_processes ?? 0}
           </div>
         </div>
-
         <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs text-slate-500">全局待办收件箱（Action Inbox）</div>
-          <div className="mt-1.5 font-semibold text-2xl text-slate-900">0</div>
-          <div className="text-xs text-slate-500 mt-2">
-            项目流水线与收件箱交互将在 M2 阶段接入。
-          </div>
+          <div className="text-xs text-slate-500">受管项目总数</div>
+          <div className="mt-1.5 font-semibold text-2xl text-slate-900">{overview?.total ?? 0}</div>
+          <div className="text-xs text-slate-500 mt-2">默认巡航模式：auto_pilot（全自动）</div>
         </div>
       </section>
+
+      {projects.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+          <h2 className="font-semibold text-base">受管项目</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {projects.map((p) => (
+              <Link
+                key={p.id}
+                to={`/projects/${p.id}`}
+                className="p-4 rounded-lg border border-slate-200 hover:border-slate-400 transition-colors flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="font-medium text-sm truncate">{p.name}</div>
+                  <div className="text-xs text-slate-500 mt-0.5 font-mono">
+                    #{p.id} · {p.current_phase} · {p.autonomy_mode}
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
         <div className="flex items-center justify-between">
@@ -66,11 +125,8 @@ export default function InboxAndBoardPage({ liveEvents }: InboxAndBoardPageProps
           </div>
           <span className="text-xs text-slate-500">共展示 {events.length} 条</span>
         </div>
-
         {events.length === 0 ? (
-          <div className="text-sm text-slate-500 py-8 text-center">
-            暂无事件记录。可前往「系统与存储设置」验证事件实时推送。
-          </div>
+          <div className="text-sm text-slate-500 py-6 text-center">暂无事件记录</div>
         ) : (
           <ul className="divide-y divide-slate-100">
             {events.map((ev) => (

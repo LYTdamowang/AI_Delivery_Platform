@@ -1,9 +1,19 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react()],
+  resolve: {
+    alias: {
+      '@tanstack/react-query': path.resolve(__dirname, 'src/lib/query.tsx'),
+      'react-router-dom': path.resolve(__dirname, 'src/lib/router.tsx'),
+      'lucide-react': path.resolve(__dirname, 'src/lib/icons.tsx'),
+    },
+  },
   server: {
     host: '127.0.0.1',
     port: 18901,

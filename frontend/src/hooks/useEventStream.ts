@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { m1Keys } from '../api/m1';
 import { systemKeys } from '../api/system';
 import type { PlatformEvent } from '../types/system';
 
@@ -13,7 +14,10 @@ export function useEventStream(projectId?: number) {
 
   useEffect(() => {
     setState('connecting');
-    const query = projectId != null ? `?project_id=${projectId}&after_id=${lastIdRef.current}` : `?after_id=${lastIdRef.current}`;
+    const query =
+      projectId != null
+        ? `?project_id=${projectId}&after_id=${lastIdRef.current}`
+        : `?after_id=${lastIdRef.current}`;
     const es = new EventSource(`/api/v1/stream/events${query}`);
 
     es.onopen = () => setState('connected');
@@ -32,6 +36,13 @@ export function useEventStream(projectId?: number) {
           void qc.invalidateQueries({ queryKey: systemKeys.health });
         } else if (ev.event_type.startsWith('system.')) {
           void qc.invalidateQueries({ queryKey: systemKeys.health });
+        } else if (ev.event_type.startsWith('inbox.') || ev.event_type.startsWith('approval.')) {
+          void qc.invalidateQueries({ queryKey: m1Keys.inbox });
+        } else if (ev.event_type.startsWith('project.') || ev.event_type.startsWith('requirement.')) {
+          void qc.invalidateQueries({ queryKey: m1Keys.projects });
+          if (ev.project_id) {
+            void qc.invalidateQueries({ queryKey: m1Keys.projectToc(ev.project_id) });
+          }
         }
       } catch {
         /* 忽略心跳或非 JSON 帧 */
