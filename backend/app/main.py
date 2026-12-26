@@ -12,16 +12,23 @@ from app.core.config import settings
 from app.core.database import db_manager
 from app.core.storage import storage_manager
 from app.services.event_bus import event_bus
+from app.services.policy_manager import seed_default_policies
 from app.services.process_supervisor import process_supervisor
+from app.services.resource_scheduler import reconcile_on_startup, resource_scheduler
+from app.services.template_manager import seed_builtin_templates
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """启动初始化隔离目录与 Alembic 迁移；停机优雅关闭 SSE 流与受管进程树。"""
+    """启动初始化隔离目录、迁移、内置种子与崩溃对账；停机优雅关闭 SSE 流与受管进程树。"""
     event_bus.reset()
     resolved = storage_manager.initialize()
     db_manager.bind(storage_manager.db_path)
     db_manager.run_migrations()
+    seed_builtin_templates()
+    seed_default_policies()
+    reconcile_on_startup()
+    resource_scheduler.start()
     event_bus.publish(
         "system.started",
         f"平台后端启动（端口 {settings.port}，DATA_ROOT={resolved.path}）",
@@ -33,6 +40,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        resource_scheduler.stop()
         event_bus.shutdown()
         process_supervisor.shutdown_all()
         db_manager.dispose()
