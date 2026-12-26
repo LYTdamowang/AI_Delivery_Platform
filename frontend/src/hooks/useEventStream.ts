@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { m1Keys } from '../api/m1';
+import { m2Keys } from '../api/m2';
 import { systemKeys } from '../api/system';
 import type { PlatformEvent } from '../types/system';
 
@@ -42,6 +43,23 @@ export function useEventStream(projectId?: number) {
           void qc.invalidateQueries({ queryKey: m1Keys.projects });
           if (ev.project_id) {
             void qc.invalidateQueries({ queryKey: m1Keys.projectToc(ev.project_id) });
+            void qc.invalidateQueries({ queryKey: ['project', ev.project_id, 'detail'] });
+          }
+        } else if (
+          ev.event_type.startsWith('task.') ||
+          ev.event_type.startsWith('pipeline.') ||
+          ev.event_type.startsWith('scope.') ||
+          ev.event_type.startsWith('merge.') ||
+          ev.event_type.startsWith('revision.')
+        ) {
+          void qc.invalidateQueries({ queryKey: m1Keys.projects });
+          void qc.invalidateQueries({ queryKey: m1Keys.inbox });
+          if (ev.project_id) {
+            void qc.invalidateQueries({ queryKey: m2Keys.tasks(ev.project_id) });
+            void qc.invalidateQueries({ queryKey: ['project', ev.project_id, 'detail'] });
+          }
+          if (ev.task_id) {
+            void qc.invalidateQueries({ queryKey: m2Keys.diff(ev.task_id) });
           }
         }
       } catch {
