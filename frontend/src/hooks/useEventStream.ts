@@ -61,6 +61,18 @@ export function useEventStream(projectId?: number) {
           if (ev.task_id) {
             void qc.invalidateQueries({ queryKey: m2Keys.diff(ev.task_id) });
           }
+        } else if (
+          ev.event_type.startsWith('verification.') ||
+          ev.event_type.startsWith('qa.') ||
+          ev.event_type.startsWith('stage.') ||
+          ev.event_type.startsWith('artifact.') ||
+          ev.event_type.startsWith('circuit_breaker.')
+        ) {
+          void qc.invalidateQueries({ queryKey: m1Keys.inbox });
+          if (ev.project_id) {
+            void qc.invalidateQueries({ queryKey: ['project', ev.project_id, 'artifacts'] });
+            void qc.invalidateQueries({ queryKey: ['project', ev.project_id, 'verifications'] });
+          }
         }
       } catch {
         /* 忽略心跳或非 JSON 帧 */
