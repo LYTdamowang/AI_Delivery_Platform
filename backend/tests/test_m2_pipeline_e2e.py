@@ -41,6 +41,16 @@ def test_six_phase_autopilot_to_final_acceptance_and_revision(api_client):
     assert diff_resp.status_code == 200
     assert diff_resp.json()["files"]
 
+    # 回归验证：auto_pilot 自动合并并清理 Worktree 后的已完成任务（--no-ff 双父 Merge Commit）仍可回看历史双栏 Diff
+    impl_node = next(n for n in dag["nodes"] if n["phase"] == "implementation")
+    assert impl_node["status"] == "completed"
+    merged_diff = api_client.get(f"/api/v1/tasks/{impl_node['id']}/diff")
+    assert merged_diff.status_code == 200
+    m_body = merged_diff.json()
+    assert m_body["worktree_alive"] is False
+    assert m_body["files"], "已合并任务历史 Diff 不应为空"
+    assert any(r["type"] == "add" and r["new_text"] for f in m_body["files"] for r in f["rows"])
+
     inbox = api_client.get(f"/api/v1/inbox?project_id={pid}").json()
     assert any(i["item_type"] == "final_acceptance" for i in inbox)
 

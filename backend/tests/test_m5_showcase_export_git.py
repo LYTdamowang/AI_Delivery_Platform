@@ -106,3 +106,38 @@ def test_remote_git_blocks_platform_repo_and_requires_force_approval(api_client,
     metrics = api_client.get("/api/v1/metrics/summary")
     assert metrics.status_code == 200
     assert metrics.json()["total_projects"] >= 1
+
+
+async def test_local_git_overview_and_commit_diff_without_remote(api_client):
+    """未绑定远端时，只读 local-git 接口可完整查看本地路径、stage/* 封板标签、提交历史与双栏 Diff。"""
+    from app.services.stage_sealer import seal_phase
+
+    pid = api_client.post("/api/v1/projects", json={"name": "LocalOnlyRepo"}).json()["id"]
+    with db_manager.session() as db:
+        repo = (storage_manager.data_root / db.get(Project, pid).repo_rel_path).resolve()
+    arch_dir = repo / "docs" / "02-architecture"
+    arch_dir.mkdir(parents=True, exist_ok=True)
+    (arch_dir / "architecture.md").write_text(
+        "# 架构设计\n\n本地优先仓库管理说明超过二十个字符并通过封板校验。\n",
+        encoding="utf-8",
+    )
+    sealed = await seal_phase(pid, "architecture")
+    assert sealed["sealed"] is True
+
+    ov = api_client.get(f"/api/v1/projects/{pid}/local-git")
+    assert ov.status_code == 200, ov.text
+    body = ov.json()
+    assert body["branch"] == "main"
+    assert body["remote_git_url"] is None
+    assert body["total_commits"] >= 2
+    assert any(t["name"].startswith("stage/02-architecture-v") for t in body["tags"])
+    assert body["commits"]
+
+    latest_sha = body["commits"][0]["sha"]
+    cdiff = api_client.get(f"/api/v1/projects/{pid}/local-git/commits/{latest_sha}/diff")
+    assert cdiff.status_code == 200, cdiff.text
+    assert cdiff.json()["files"]
+
+    # 非法 SHA 严格返回 422 防参数注入
+    bad_sha = api_client.get(f"/api/v1/projects/{pid}/local-git/commits/--help/diff")
+    assert bad_sha.status_code == 422
