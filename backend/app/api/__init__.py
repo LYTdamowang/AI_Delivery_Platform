@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api import (
+    artifacts,
     codex_settings,
     health,
     inbox,
@@ -24,5 +25,6 @@ api_router.include_router(inbox.router, tags=["inbox"])
 api_router.include_router(projects.router, tags=["projects"])
 api_router.include_router(pipeline.router, tags=["pipeline"])
 api_router.include_router(tasks.router, tags=["tasks"])
+api_router.include_router(artifacts.router, tags=["artifacts"])
 api_router.include_router(runs.router, tags=["runs"])
 api_router.include_router(stream.router, tags=["events"])
