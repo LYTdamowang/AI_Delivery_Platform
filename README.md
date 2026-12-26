@@ -12,6 +12,30 @@
 
 ## 快速启动
 
+### 一键启停（推荐）
+
+- **Windows 双击**：
+  - 启动前后端并自动打开工作台：[start-platform.bat](start-platform.bat)
+  - 精准停止前后端并释放 `18900` / `18901` 端口：[stop-platform.bat](stop-platform.bat)
+- **PowerShell CLI（含状态与重启）**：
+  ```powershell
+  .\scripts\platform.ps1 start       # 启动（加 -NoBrowser 可跳过自动开浏览器）
+  .\scripts\platform.ps1 status      # 查看前后端健康状态、PID 与日志目录
+  .\scripts\platform.ps1 restart     # 一键重启
+  .\scripts\platform.ps1 stop        # 精准停止（绝不误杀其他 python/node 进程）
+  ```
+- **macOS / Linux**：
+  ```bash
+  ./scripts/platform.sh start        # 支持 --no-browser
+  ./scripts/platform.sh status
+  ./scripts/platform.sh restart
+  ./scripts/platform.sh stop
+  ```
+
+> 运行时 PID 元数据与日志默认隔离存放在仓库外（Windows: `%LOCALAPPDATA%\AIDeliveryPlatform\launcher\`；macOS/Linux: `~/.ai-delivery-platform/launcher/`），不会污染 `git status`。
+
+### 手动调试启动
+
 ```powershell
 # 1. 启动后端 (127.0.0.1:18900)
 cd D:\AI_Delivery_Platform\backend
