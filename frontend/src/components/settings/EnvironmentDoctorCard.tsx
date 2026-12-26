@@ -1,8 +1,18 @@
 import { AlertTriangle, CheckCircle2, Cpu, RefreshCw } from 'lucide-react';
 import { useEnvironmentReport } from '../../api/system';
+import { apiRequest } from '../../api/client';
+import type { EnvironmentReport } from '../../types/system';
+import { useQueryClient } from '@tanstack/react-query';
+import { systemKeys } from '../../api/system';
 
 export default function EnvironmentDoctorCard() {
-  const { data, isLoading, isFetching, refetch, error } = useEnvironmentReport();
+  const qc = useQueryClient();
+  const { data, isLoading, isFetching, error } = useEnvironmentReport();
+
+  const apiRequestRefresh = async () => {
+    const fresh = await apiRequest<EnvironmentReport>('/system/environment?refresh=true');
+    qc.setQueryData(systemKeys.environment, fresh);
+  };
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
@@ -20,9 +30,9 @@ export default function EnvironmentDoctorCard() {
         </div>
         <button
           type="button"
-          onClick={() => void refetch()}
+          onClick={() => void apiRequestRefresh()}
           disabled={isFetching}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} />
           <span>重新检测</span>

@@ -57,7 +57,7 @@ export default function InboxAndBoardPage({ liveEvents }: InboxAndBoardPageProps
           <button
             type="submit"
             disabled={createMut.isPending || !name.trim()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:bg-slate-300"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:bg-slate-300 whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>新建项目</span>

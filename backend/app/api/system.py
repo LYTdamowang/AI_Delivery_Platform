@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from app.core.database import db_manager
 from app.core.storage import StorageLockedError, StorageValidationError, storage_manager
@@ -70,6 +70,6 @@ def switch_storage_root(payload: StorageSwitchRequest) -> dict:
 
 
 @router.get("/environment", response_model=EnvironmentReportRead)
-async def get_environment_report() -> dict:
+async def get_environment_report(refresh: bool = Query(default=False)) -> dict:
     """探测宿主机 OS 与工具链能力并返回优雅降级指引。"""
-    return await probe_host_environment()
+    return await probe_host_environment(force_refresh=refresh)

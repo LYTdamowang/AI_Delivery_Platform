@@ -35,12 +35,12 @@ export default function AppLayout({ streamState }: AppLayoutProps) {
       <aside className="w-64 shrink-0 border-r border-slate-200 bg-white flex flex-col">
         <div className="px-5 py-5 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center">
+            <div className="w-9 h-9 shrink-0 rounded-lg bg-slate-900 text-white flex items-center justify-center">
               <FolderKanban className="w-5 h-5" />
             </div>
-            <div>
-              <div className="font-semibold text-sm leading-tight">AI Delivery Platform</div>
-              <div className="text-xs text-slate-500 mt-0.5">V2.0 · M0 物理隔离基线</div>
+            <div className="min-w-0">
+              <div className="font-semibold text-sm leading-tight truncate">AI Delivery Platform</div>
+              <div className="text-xs text-slate-500 mt-0.5 truncate">V2.0 · {health?.version ?? '自主交付引擎'}</div>
             </div>
           </div>
         </div>
