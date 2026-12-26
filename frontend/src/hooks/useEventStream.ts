@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { m1Keys } from '../api/m1';
 import { m2Keys } from '../api/m2';
+import { m5Keys } from '../api/m5';
 import { systemKeys } from '../api/system';
 import type { PlatformEvent } from '../types/system';
 
@@ -57,6 +58,9 @@ export function useEventStream(projectId?: number) {
           if (ev.project_id) {
             void qc.invalidateQueries({ queryKey: m2Keys.tasks(ev.project_id) });
             void qc.invalidateQueries({ queryKey: ['project', ev.project_id, 'detail'] });
+            if (ev.event_type === 'task.merged') {
+              void qc.invalidateQueries({ queryKey: m5Keys.localGit(ev.project_id) });
+            }
           }
           if (ev.task_id) {
             void qc.invalidateQueries({ queryKey: m2Keys.diff(ev.task_id) });
@@ -66,12 +70,16 @@ export function useEventStream(projectId?: number) {
           ev.event_type.startsWith('qa.') ||
           ev.event_type.startsWith('stage.') ||
           ev.event_type.startsWith('artifact.') ||
-          ev.event_type.startsWith('circuit_breaker.')
+          ev.event_type.startsWith('circuit_breaker.') ||
+          ev.event_type === 'git.pushed'
         ) {
           void qc.invalidateQueries({ queryKey: m1Keys.inbox });
           if (ev.project_id) {
             void qc.invalidateQueries({ queryKey: ['project', ev.project_id, 'artifacts'] });
             void qc.invalidateQueries({ queryKey: ['project', ev.project_id, 'verifications'] });
+            if (ev.event_type === 'stage.sealed' || ev.event_type === 'git.pushed') {
+              void qc.invalidateQueries({ queryKey: m5Keys.localGit(ev.project_id) });
+            }
           }
         }
       } catch {

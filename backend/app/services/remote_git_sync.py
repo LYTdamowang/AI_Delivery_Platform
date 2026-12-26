@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -21,6 +22,21 @@ from app.core.storage import storage_manager
 from app.models import ActionInboxItem, Project
 from app.services.event_bus import event_bus
 from app.services.export_packager import SecretLeakBlockedError, scan_repo_secrets
+from app.services.merge_engine import extract_commit_split_diff
+
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+
+
+def _safe_git_read(repo_path: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(
+        [str(repo_path.parent.resolve()), str(storage_manager.data_root.resolve()), str(PLATFORM_REPO_ROOT.parent.resolve())]
+    )
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return subprocess.run(
+        ["git", "-C", str(repo_path), *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=15, shell=False,
+    )
 
 
 class PlatformRepoCollisionError(ValueError):
@@ -147,3 +163,70 @@ def push_remote_git(project_id: int, *, branch: str = "main", force: bool = Fals
         details={"remote_git_url": remote_url, "branch": branch, "force": force},
     )
     return {"pushed": True, "remote_git_url": remote_url, "branch": branch, "force": force}
+
+
+def get_local_git_overview(project_id: int, *, limit: int = 20) -> dict[str, Any]:
+    """只读读取项目本地 Git 仓库摘要、封板标签与最近提交时间线（零写操作）。"""
+    with db_manager.session() as db:
+        proj = db.get(Project, project_id)
+        if proj is None:
+            raise LookupError(f"项目不存在: {project_id}")
+        repo_rel = proj.repo_rel_path
+        remote_url = proj.remote_git_url
+    repo_path = (storage_manager.data_root / repo_rel).resolve()
+    branch = _safe_git_read(repo_path, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip() or "main"
+    head_sha = _safe_git_read(repo_path, ["rev-parse", "HEAD"]).stdout.strip()
+    cnt_raw = _safe_git_read(repo_path, ["rev-list", "--count", "HEAD"]).stdout.strip()
+    total_commits = int(cnt_raw) if cnt_raw.isdigit() else 0
+    is_clean = not _safe_git_read(repo_path, ["status", "--porcelain"]).stdout.strip()
+
+    tags_raw = _safe_git_read(
+        repo_path,
+        ["for-each-ref", "--sort=-creatordate", "--format=%(refname:short)\t%(objectname:short)\t%(creatordate:iso-strict)\t%(contents:subject)", "refs/tags"],
+    ).stdout
+    tags: list[dict[str, str]] = []
+    for ln in tags_raw.splitlines():
+        parts = ln.split("\t", 3)
+        if len(parts) >= 4 and parts[0].strip():
+            tags.append({"name": parts[0].strip(), "sha": parts[1].strip(), "created_at": parts[2].strip(), "subject": parts[3].strip()})
+
+    log_raw = _safe_git_read(
+        repo_path,
+        ["log", f"-n{max(1, min(limit, 50))}", "--pretty=format:%H%x1f%h%x1f%an%x1f%aI%x1f%s"],
+    ).stdout
+    commits: list[dict[str, str]] = []
+    for ln in log_raw.splitlines():
+        parts = ln.split("\x1f")
+        if len(parts) >= 5 and parts[0].strip():
+            commits.append({"sha": parts[0].strip(), "short_sha": parts[1].strip(), "author": parts[2].strip(), "committed_at": parts[3].strip(), "subject": parts[4].strip()})
+
+    return {
+        "project_id": project_id,
+        "repo_abs_path": str(repo_path),
+        "repo_rel_path": repo_rel,
+        "branch": branch,
+        "head_sha": head_sha,
+        "total_commits": total_commits,
+        "is_clean": is_clean,
+        "remote_git_url": remote_url,
+        "tags": tags,
+        "commits": commits,
+    }
+
+
+def get_local_commit_diff(project_id: int, sha: str) -> dict[str, Any]:
+    """只读读取指定本地提交的双栏 Diff（严格校验 SHA 防参数注入）。"""
+    clean_sha = (sha or "").strip()
+    if not _SHA_RE.match(clean_sha):
+        raise ValueError(f"非法 commit SHA 格式: {clean_sha}")
+    with db_manager.session() as db:
+        proj = db.get(Project, project_id)
+        if proj is None:
+            raise LookupError(f"项目不存在: {project_id}")
+        repo_path = (storage_manager.data_root / proj.repo_rel_path).resolve()
+    verify = _safe_git_read(repo_path, ["cat-file", "-t", clean_sha])
+    if verify.returncode != 0 or verify.stdout.strip() != "commit":
+        raise LookupError(f"提交不存在: {clean_sha}")
+    subject = _safe_git_read(repo_path, ["show", "-s", "--pretty=format:%s", clean_sha]).stdout.strip()
+    files = extract_commit_split_diff(repo_path, clean_sha)
+    return {"project_id": project_id, "sha": clean_sha, "subject": subject, "files": files}

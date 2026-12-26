@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { Download, ExternalLink, GitBranch, Package } from 'lucide-react';
 import { useBindRemoteGit, useExportBundles, usePushRemoteGit } from '../../api/m5';
 import type { ExportBundleInfo } from '../../types/m5';
+import LocalGitStatusCard from './LocalGitStatusCard';
 
 interface Props {
   projectId: number;
@@ -45,6 +46,7 @@ export default function DeliveryExportPanel({ projectId, initialRemoteUrl }: Pro
 
   return (
     <div className="space-y-4">
+      <LocalGitStatusCard projectId={projectId} />
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>

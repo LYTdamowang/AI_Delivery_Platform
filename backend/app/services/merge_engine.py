@@ -106,6 +106,36 @@ def _collect_changed_paths(wt_path: Path, repo_path: Path, base_ref: str) -> lis
     return sorted(changed)
 
 
+def extract_commit_split_diff(repo_path: Path, sha: str, declared: list[str] | None = None, healed: list[str] | None = None) -> list[dict[str, Any]]:
+    """提取任意提交（含 --no-ff 双父 Merge Commit 与根提交）的双栏结构化 Diff。"""
+    dec = declared or []
+    heal = healed or []
+    has_parent = _run_git_raw(repo_path, ["rev-parse", "--verify", f"{sha}^1"]).returncode == 0
+    if has_parent:
+        names_cp = _run_git_raw(repo_path, ["diff", "--name-only", f"{sha}^1", sha])
+        names = [ln.strip().replace("\\", "/") for ln in names_cp.stdout.splitlines() if ln.strip()]
+        return [
+            {
+                "path": name,
+                "change_type": "merged",
+                "scope_status": _scope_status(name, dec, heal),
+                "rows": _parse_unified_diff_to_split(_run_git_raw(repo_path, ["diff", f"{sha}^1", sha, "--", name]).stdout),
+            }
+            for name in names
+        ]
+    names_cp = _run_git_raw(repo_path, ["show", "--root", "--name-only", "--pretty=format:", sha])
+    names = [ln.strip().replace("\\", "/") for ln in names_cp.stdout.splitlines() if ln.strip()]
+    return [
+        {
+            "path": name,
+            "change_type": "added",
+            "scope_status": _scope_status(name, dec, heal),
+            "rows": _parse_unified_diff_to_split(_run_git_raw(repo_path, ["show", "--root", "--pretty=format:", sha, "--", name]).stdout),
+        }
+        for name in names
+    ]
+
+
 def inspect_task_diff(task_id: int) -> dict[str, Any]:
     """生成任务相对基准分支的结构化双栏 Diff（标注 scope_status）。"""
     task, _proj, repo_path, wt_path = _load_task_and_repo(task_id)
@@ -114,21 +144,9 @@ def inspect_task_diff(task_id: int) -> dict[str, Any]:
     healed = list(task.healed_scope or [])
 
     if wt_path is None or not wt_path.exists():
-        # 若已合并清理 Worktree，尝试从 merged_commit_sha 回看历史 diff
+        # 已合并清理 Worktree：用 <sha>^1 <sha> 精确还原 --no-ff Merge Commit 历史双栏 Diff
         if task.merged_commit_sha:
-            cp = _run_git_raw(repo_path, ["show", "--stat", "--name-only", "--pretty=format:", task.merged_commit_sha])
-            names = [ln.strip().replace("\\", "/") for ln in cp.stdout.splitlines() if ln.strip()]
-            files = [
-                {
-                    "path": name,
-                    "change_type": "merged",
-                    "scope_status": _scope_status(name, declared, healed),
-                    "rows": _parse_unified_diff_to_split(
-                        _run_git_raw(repo_path, ["show", "--pretty=format:", task.merged_commit_sha, "--", name]).stdout
-                    ),
-                }
-                for name in names
-            ]
+            files = extract_commit_split_diff(repo_path, task.merged_commit_sha, declared, healed)
             return {
                 "task_id": task.id,
                 "task_key": task.task_key,

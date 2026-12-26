@@ -18,6 +18,8 @@ from app.services.remote_git_sync import (
     ForcePushApprovalRequiredError,
     PlatformRepoCollisionError,
     bind_remote_git,
+    get_local_commit_diff,
+    get_local_git_overview,
     push_remote_git,
 )
 from app.services.showcase_assembler import assemble_showcase_html
@@ -74,6 +76,24 @@ def download_export(export_id: str):
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return FileResponse(path=str(path), filename=path.name, media_type="application/zip")
+
+
+@router.get("/projects/{project_id}/local-git")
+def read_local_git_overview(project_id: int, limit: int = Query(default=20, ge=1, le=50)) -> dict[str, Any]:
+    try:
+        return get_local_git_overview(project_id, limit=limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/local-git/commits/{sha}/diff")
+def read_local_commit_diff(project_id: int, sha: str) -> dict[str, Any]:
+    try:
+        return get_local_commit_diff(project_id, sha)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.put("/projects/{project_id}/remote-git")

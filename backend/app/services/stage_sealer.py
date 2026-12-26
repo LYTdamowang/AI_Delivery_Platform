@@ -189,10 +189,12 @@ async def seal_phase(project_id: int, phase: str) -> dict[str, Any]:
     report_file.parent.mkdir(parents=True, exist_ok=True)
     report_file.write_text(report_md, encoding="utf-8")
 
-    # 提交阶段报告、文档与图表并打不可篡改 Git Tag
-    _git(repo_path, ["add", "docs/", "artifacts/"])
+    # 提交阶段报告、文档与图表（仅 add 实际存在的目录，防 pathspec 未匹配静默漏提交）
+    to_add = [d for d in ("docs", "artifacts") if (repo_path / d).exists()]
+    if to_add:
+        _git(repo_path, ["add", *to_add])
     _git(repo_path, [*_GIT_IDENTITY, "commit", "-q", "-m", f"chore(seal): seal phase {phase} as {tag_name}"])
-    _git(repo_path, ["tag", "-f", "-a", tag_name, "-m", f"Stage seal {phase} v{ver_no}"])
+    _git(repo_path, [*_GIT_IDENTITY, "tag", "-f", "-a", tag_name, "-m", f"Stage seal {phase} v{ver_no}"])
 
     # 登记阶段内全部正式 Markdown 文档基线版本（供后续返修级联 v1 -> v2 追踪）
     phase_docs_dir = repo_path / "docs" / sub
