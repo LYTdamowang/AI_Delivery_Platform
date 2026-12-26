@@ -6,6 +6,7 @@ import {
   useTestCodex,
   useUpdateCodexSettings,
 } from '../../api/m1';
+import CodexProviderSelector from './CodexProviderSelector';
 
 interface WindowSpec {
   usedPercent?: number;
@@ -47,6 +48,8 @@ export default function CodexQuotaCard() {
   const [executor, setExecutor] = useState('app_server');
   const [policy, setPolicy] = useState('on-request');
   const [concurrency, setConcurrency] = useState(2);
+  const [modelProvider, setModelProvider] = useState('');
+  const [model, setModel] = useState('');
   const [saveMsg, setSaveMsg] = useState('');
 
   useEffect(() => {
@@ -54,14 +57,22 @@ export default function CodexQuotaCard() {
       setExecutor(settings.executor);
       setPolicy(settings.approval_policy);
       setConcurrency(settings.max_concurrency);
+      setModelProvider(settings.model_provider ?? '');
+      setModel(settings.model ?? '');
     }
   }, [settings]);
 
   const onSave = async (e: FormEvent) => {
     e.preventDefault();
     setSaveMsg('');
-    await updateMut.mutateAsync({ executor, approval_policy: policy, max_concurrency: concurrency });
-    setSaveMsg('已保存 Codex 运行时设置');
+    await updateMut.mutateAsync({
+      executor,
+      approval_policy: policy,
+      max_concurrency: concurrency,
+      model_provider: modelProvider.trim(),
+      model: model.trim(),
+    });
+    setSaveMsg('已保存 Codex 运行时与 API 渠道设置');
   };
 
   const rawRate = (quota?.live_rate_limits.data ?? null) as {
@@ -79,7 +90,7 @@ export default function CodexQuotaCard() {
             <h2 className="font-semibold text-base">Codex App Server 与官方实时额度看板</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {settings?.status.installed
-                ? `${settings.status.version} · ${settings.status.authenticated ? '已登录' : '未登录'}`
+                ? `${settings.status.version} · ${settings.status.auth_mode === 'third_party_api' ? `第三方 API（${settings.status.effective_provider}）` : settings.status.authenticated ? '已登录' : '未登录'}`
                 : isLoading ? '探测中…' : '未检测到 Codex CLI'}
             </p>
           </div>
@@ -174,37 +185,39 @@ export default function CodexQuotaCard() {
         </div>
       )}
 
-      <form onSubmit={onSave} className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-        <label className="text-xs space-y-1">
-          <span className="text-slate-600 font-medium">默认执行器</span>
-          <select value={executor} onChange={(e) => setExecutor(e.target.value)} className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white">
-            <option value="app_server">codex app-server（推荐）</option>
-            <option value="exec">codex exec（无状态备选）</option>
-            <option value="mock">Mock 离线演练</option>
-          </select>
-        </label>
-        <label className="text-xs space-y-1">
-          <span className="text-slate-600 font-medium">审批策略</span>
-          <select value={policy} onChange={(e) => setPolicy(e.target.value)} className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white">
-            <option value="on-request">智能分级审批（推荐）</option>
-            <option value="untrusted">严格审批</option>
-            <option value="never">仅沙箱隔离</option>
-          </select>
-        </label>
-        <label className="text-xs space-y-1">
-          <span className="text-slate-600 font-medium">全局并发上限</span>
-          <input
-            type="number"
-            min={1}
-            max={10}
-            value={concurrency}
-            onChange={(e) => setConcurrency(Number(e.target.value))}
-            className="w-full px-2.5 py-2 border border-slate-300 rounded-lg"
-          />
-        </label>
-        <button type="submit" disabled={updateMut.isPending} className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800">
-          保存配置
-        </button>
+      <form onSubmit={onSave} className="pt-4 border-t border-slate-100 space-y-3">
+        <CodexProviderSelector
+          discovery={settings?.discovery}
+          modelProvider={modelProvider}
+          model={model}
+          onChangeProvider={setModelProvider}
+          onChangeModel={setModel}
+        />
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+          <label className="text-xs space-y-1">
+            <span className="text-slate-600 font-medium">默认执行器</span>
+            <select value={executor} onChange={(e) => setExecutor(e.target.value)} className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white">
+              <option value="app_server">codex app-server（推荐）</option>
+              <option value="exec">codex exec（无状态备选）</option>
+              <option value="mock">Mock 离线演练</option>
+            </select>
+          </label>
+          <label className="text-xs space-y-1">
+            <span className="text-slate-600 font-medium">审批策略</span>
+            <select value={policy} onChange={(e) => setPolicy(e.target.value)} className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white">
+              <option value="on-request">智能分级审批（推荐）</option>
+              <option value="untrusted">严格审批</option>
+              <option value="never">仅沙箱隔离</option>
+            </select>
+          </label>
+          <label className="text-xs space-y-1">
+            <span className="text-slate-600 font-medium">全局并发上限</span>
+            <input type="number" min={1} max={10} value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className="w-full px-2.5 py-2 border border-slate-300 rounded-lg" />
+          </label>
+          <button type="submit" disabled={updateMut.isPending} className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 whitespace-nowrap">
+            保存配置
+          </button>
+        </div>
       </form>
       {saveMsg && <p className="text-xs text-emerald-700">{saveMsg}</p>}
     </section>

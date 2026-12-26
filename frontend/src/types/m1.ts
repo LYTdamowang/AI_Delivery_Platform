@@ -1,6 +1,36 @@
+export interface CodexProviderInfo {
+  id: string;
+  name: string;
+  base_url: string;
+  wire_api: string;
+  env_key: string;
+  env_key_present: boolean;
+  is_builtin: boolean;
+}
+
+export interface CodexProfileInfo {
+  name: string;
+  model: string;
+  model_provider: string;
+}
+
+export interface CodexDiscovery {
+  config_path: string;
+  exists: boolean;
+  default_model: string;
+  default_provider: string;
+  providers: CodexProviderInfo[];
+  profiles: CodexProfileInfo[];
+  sample_toml: string;
+  parse_error?: string;
+}
+
 export interface CodexCliStatus {
   installed: boolean;
   authenticated: boolean;
+  auth_mode?: 'chatgpt_oauth' | 'third_party_api' | string;
+  effective_provider?: string;
+  effective_model?: string;
   version: string;
   resolved_path: string;
   message: string;
@@ -11,7 +41,10 @@ export interface CodexSettings {
   cli_path: string;
   approval_policy: 'on-request' | 'untrusted' | 'never' | string;
   max_concurrency: number;
+  model_provider: string;
+  model: string;
   status: CodexCliStatus;
+  discovery?: CodexDiscovery;
 }
 
 export interface CodexTestResult {
@@ -32,7 +65,7 @@ export interface QuotaBucket {
 export interface CodexQuotaSummary {
   active_runs: number;
   max_concurrency: number;
-  live_rate_limits: { available: boolean; message: string; data: unknown };
+  live_rate_limits: { available: boolean; mode?: string; provider?: string; model?: string; message: string; data: unknown };
   today: QuotaBucket;
   last_7d: QuotaBucket;
   total: QuotaBucket;

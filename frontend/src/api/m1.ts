@@ -29,7 +29,7 @@ export function useCodexSettings() {
 export function useUpdateCodexSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: Partial<Pick<CodexSettings, 'executor' | 'cli_path' | 'approval_policy' | 'max_concurrency'>>) =>
+    mutationFn: (payload: Partial<Pick<CodexSettings, 'executor' | 'cli_path' | 'approval_policy' | 'max_concurrency' | 'model_provider' | 'model'>>) =>
       apiRequest<CodexSettings>('/settings/codex', {
         method: 'PUT',
         body: JSON.stringify(payload),
