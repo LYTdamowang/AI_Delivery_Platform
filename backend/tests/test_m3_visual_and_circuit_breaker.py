@@ -84,12 +84,13 @@ async def test_stage_seal_git_tag_and_revision_cascade_v2(api_client):
     proto.parent.mkdir(parents=True, exist_ok=True)
     proto.write_text("<html><head><title>UI</title></head><body><h1>深色主题</h1></body></html>", encoding="utf-8")
 
-    # 首次登记 v1 后再级联更新应为 v2
-    cascade_sync_on_revision(pid, ["src/api.py", "docs/03-prototype/index.html"], "新增日期筛选与深色主题")
+    # seal_phase 已登记 v1，返修级联第 1 次更新为 v2，第 2 次更新为 v3
+    c1 = cascade_sync_on_revision(pid, ["src/api.py", "docs/03-prototype/index.html"], "新增日期筛选与深色主题")
+    assert c1["updated_docs"][0]["version_no"] == 2
     c2 = cascade_sync_on_revision(pid, ["src/api.py"], "补充导出参数")
-    assert c2["updated_docs"][0]["version_no"] == 2
+    assert c2["updated_docs"][0]["version_no"] == 3
 
     with db_manager.session() as db:
         art = db.query(Artifact).filter(Artifact.project_id == pid, Artifact.rel_path == "docs/02-architecture/architecture.md").first()
-        assert art is not None and art.current_version == 2
-        assert db.query(ArtifactVersion).filter(ArtifactVersion.artifact_id == art.id).count() == 2
+        assert art is not None and art.current_version == 3
+        assert db.query(ArtifactVersion).filter(ArtifactVersion.artifact_id == art.id).count() == 3

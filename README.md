@@ -1,64 +1,37 @@
-# AI Delivery Platform (V2.0)
+# AI Delivery Platform V2.0
 
-> **Agent 流水线自主交付为主，人工验证异常兜底与终验拍板为辅。**
-> **每步必留痕，每阶必留可展示产物，图文码 100% 同步。**
+面向单人/小团队的 **Agent 流水线自主交付平台**（`Agent 自主执行为主，人工验证与关键决策为辅`）。全面吸收 V1 失败教训重建，做到物理目录隔离、无损超长上下文、进程树内核清理、双层独立质检、每步留痕封板与免环境离线交付展厅。
 
-AI Delivery Platform 是面向单人多项目并行交付场景的本地自动化软件交付工作台，以 `codex app-server` 为核心执行引擎，通过物理隔离沙箱、无损上下文引擎、独立程序质检与双层离线演示展厅，打通从原始需求摄入到可交付成品的完整闭环。
+## 核心架构亮点
 
-## 目录与物理隔离
-
-- **平台源码仓库**（本仓库 `D:/AI_Delivery_Platform`）：仅包含 `backend/`、`frontend/`、`skills/`、`docs/`。
-- **运行数据根目录（`DATA_ROOT`）**：与本仓库物理分离，跨平台零配置默认：
-  - Windows：`D:/AI_Delivery_Data`（同盘兄弟目录，回退 `%USERPROFILE%/.ai-delivery-platform`）
-  - macOS / Linux：`~/.ai-delivery-platform`
-  - 可在前端 **「系统设置 → 存储与工作区」** 可视化安全切换（持久化至 `bootstrap.json`；`.env` 仅作可选开发者覆盖）。
-
-## 端口隔离规划
-
-| 服务 | 默认地址 |
-| :--- | :--- |
-| 平台后端 FastAPI | `http://127.0.0.1:18900` |
-| 平台前端 Vite / UI | `http://127.0.0.1:18901` |
-| 受管项目预览与 Playwright | 动态空闲端口 `20000`～`29999` |
+- **物理隔离与零污染**：平台源码与运行数据彻底分离（Windows 默认 `D:\AI_Delivery_Data`，网页可配且运行期锁防热切）；客户代码 `src/runs/` 不再与平台日志撞车。
+- **无损上下文与 10 工具只读 MCP**：`PyMuPDF`/`python-docx`/`openpyxl` 离线转 `.extracted.md` + `toc.json`；空白扫描 PDF 硬拦截；超长文档/规则零截断切片。
+- **单脑 6 阶段流水线 + DAG 调度**：默认 `auto_pilot` 全自动巡航；Kahn 环检测、串行越界自动愈合（`P-11`）、Pre-merge `git rebase` 安全合并（`P-12`）、打回 `codex_thread_id` 续跑与 Tree Hash 防零改动校验（`P-14`）。
+- **双层无人质检与阶段自动封板**：独立 `VerificationRunner` 实跑真实构建/测试退出码与 JUnit XML 签发 `evidence_sha256`（防伪造报告 `P-15`），`Pillow` 防白屏校验（`P-16`），`error_fingerprint` 熔断（`P-17`），阶段自动产出报告与 `stage/0x-*` Git Tag。
+- **双层离线展厅与双轨导出**：免环境零外链 `delivery-showcase.html`（支持 `web_app` / `mobile_app` / `backend_api` / `cli_or_agent` 四类交互展品）、对客洁净包 vs 审计归档包、密钥阻断扫描（`P-20`）、可选原生 `git push`。
 
 ## 快速启动
 
-### 后端（Python 3.12 + FastAPI + Alembic）
-
 ```powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 18900 --reload
+# 1. 启动后端 (127.0.0.1:18900)
+cd D:\AI_Delivery_Platform\backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 18900
+
+# 2. 启动前端 (127.0.0.1:18901)
+cd D:\AI_Delivery_Platform\frontend
+npm.cmd run dev
 ```
 
-运行后端测试：
+- 前端工作台：`http://127.0.0.1:18901`
+- 后端 OpenAPI：`http://127.0.0.1:18900/docs`
 
-```powershell
-cd backend
-.\.venv\Scripts\pytest.exe -v
-```
+## 里程碑与验收总表
 
-### 前端（React 19 + TypeScript + Vite + Tailwind CSS）
-
-```powershell
-cd frontend
-npm install
-npm run dev
-```
-
-类型检查与生产构建：
-
-```powershell
-cd frontend
-npm run build
-```
-
-## 工程设计基线文档索引
-
-1. [需求规格说明书（V2.0）](docs/01-requirements-spec.md)
-2. [系统总体架构、目录隔离与权责边界设计](docs/02-system-architecture.md)
-3. [数据库 ER 模型与单脑状态机详细设计](docs/03-data-model-and-state-machine.md)
-4. [REST API、SSE 实时流与内置本地 MCP 完整接口契约](docs/04-api-and-mcp-contract.md)
-5. [全量边界情况与工程防坑设计手册（20 大深坑防御契约）](docs/05-edge-cases-and-pitfalls.md)
-6. [M0～M5 垂直切片开发路线图、代码规范与硬性验收清单](docs/06-development-roadmap.md)
+| 标签 | 里程碑 | 阶段验收报告 |
+| :--- | :--- | :--- |
+| `v2.0-m0` | 物理隔离地基、11 表迁移、SSE 总线、进程树内核与 WorktreeGuard | [m0-stage-report.md](docs/stage-reports/m0-stage-report.md) |
+| `v2.0-m1` | 无损文档摄入、10 工具 MCP、ContextEngine 与受管 `codex app-server` | [m1-stage-report.md](docs/stage-reports/m1-stage-report.md) |
+| `v2.0-m2` | 单脑 6 阶段流水线、DAG 调度、双栏 Diff 评审与增量返修派生 | [m2-stage-report.md](docs/stage-reports/m2-stage-report.md) |
+| `v2.0-m3` | 多技术栈探测降级、防伪 VerificationRunner、防白屏导图与自动封板 | [m3-stage-report.md](docs/stage-reports/m3-stage-report.md) |
+| `v2.0-m4` | 知识资产直接导入中心、多项目并发调度、限流唤醒与崩溃对账 | [m4-stage-report.md](docs/stage-reports/m4-stage-report.md) |
+| `v2.0-m5` | 双层离线交付展厅、双轨 Zip、原生 Git 同步、效能看板与三大基准栈终验 | [m5-stage-report.md](docs/stage-reports/m5-stage-report.md) |
