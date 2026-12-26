@@ -26,7 +26,7 @@ class PlatformSettings(BaseSettings):
     )
 
     app_name: str = Field(default="AI Delivery Platform")
-    app_version: str = Field(default="2.0.0-m4")
+    app_version: str = Field(default="2.0.0")
     host: str = Field(default="127.0.0.1")
     port: int = Field(default=18900)
     cors_origins: list[str] = Field(

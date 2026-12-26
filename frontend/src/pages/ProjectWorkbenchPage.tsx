@@ -8,10 +8,11 @@ import PhaseProgressBar from '../components/workflow/PhaseProgressBar';
 import TaskDagFlow from '../components/workflow/TaskDagFlow';
 import TaskDiffViewer from '../components/review/TaskDiffViewer';
 import ArtifactExplorerPanel from '../components/artifacts/ArtifactExplorerPanel';
+import DeliveryExportPanel from '../components/artifacts/DeliveryExportPanel';
 import M1ContextAndRunSandbox from '../components/terminal/M1ContextAndRunSandbox';
 import type { ProjectSummary } from '../types/m1';
 
-type TabKey = 'pipeline' | 'diff' | 'artifacts' | 'sandbox';
+type TabKey = 'pipeline' | 'diff' | 'artifacts' | 'delivery' | 'sandbox';
 
 export default function ProjectWorkbenchPage() {
   const { projectId } = useParams();
@@ -96,6 +97,16 @@ export default function ProjectWorkbenchPage() {
             </button>
             <button
               type="button"
+              onClick={() => setTab('delivery')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                tab === 'delivery' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>交付与展厅</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('sandbox')}
               className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
                 tab === 'sandbox' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
@@ -140,6 +151,8 @@ export default function ProjectWorkbenchPage() {
       )}
 
       {tab === 'artifacts' && <ArtifactExplorerPanel projectId={idNum} />}
+
+      {tab === 'delivery' && <DeliveryExportPanel projectId={idNum} />}
 
       {tab === 'sandbox' && <M1ContextAndRunSandbox projectId={idNum} />}
     </div>

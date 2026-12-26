@@ -4,6 +4,7 @@ import { Activity, ArrowRight, Plus, ShieldCheck } from 'lucide-react';
 import { useCreateProject, useProjectsOverview } from '../api/m1';
 import { useHealth, useRecentEvents, useStorageStatus } from '../api/system';
 import ActionInboxPanel from '../components/inbox/ActionInboxPanel';
+import EfficiencyMetricsPanel from '../components/metrics/EfficiencyMetricsPanel';
 import type { PlatformEvent } from '../types/system';
 
 interface InboxAndBoardPageProps {
@@ -72,10 +73,10 @@ export default function InboxAndBoardPage({ liveEvents }: InboxAndBoardPageProps
           <div className="text-xs text-slate-500">当前里程碑基线</div>
           <div className="mt-1.5 flex items-center gap-2 font-semibold text-base">
             <ShieldCheck className="w-5 h-5 text-emerald-600" />
-            <span>M1 无损上下文与 Codex 运行时</span>
+            <span>V2.0 全栈自主交付就绪</span>
           </div>
           <div className="text-xs text-slate-500 mt-2">
-            Word/PDF/Excel TOC · 10 工具 MCP · 智能分级审批
+            M0～M5 全闭环 · 双层质检 · 离线展厅 · 双轨导出
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -93,6 +94,8 @@ export default function InboxAndBoardPage({ liveEvents }: InboxAndBoardPageProps
           <div className="text-xs text-slate-500 mt-2">默认巡航模式：auto_pilot（全自动）</div>
         </div>
       </section>
+
+      <EfficiencyMetricsPanel />
 
       {projects.length > 0 && (
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
