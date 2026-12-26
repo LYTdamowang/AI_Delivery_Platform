@@ -54,6 +54,8 @@ class ExecutionRequest:
     sandbox_mode: str = "workspace-write"  # workspace-write | read-only
     approval_policy: str = "on-request"
     resume_thread_id: str | None = None
+    model_provider: str | None = None
+    model: str | None = None
     timeout_seconds: float = 1800.0
     on_event: Callable[[str, str, dict[str, Any]], None] | None = None
 
@@ -126,8 +128,12 @@ class CodexExecExecutor:
             "--cd",
             req.worktree_path,
             "--skip-git-repo-check",
-            req.prompt,
         ]
+        if req.model:
+            argv.extend(["-m", req.model])
+        if req.model_provider:
+            argv.extend(["-c", f'model_provider="{req.model_provider}"'])
+        argv.append(req.prompt)
         res = await process_supervisor.run_command(
             argv, cwd=req.worktree_path, env=env, timeout=req.timeout_seconds
         )

@@ -91,18 +91,7 @@ class PipelineCoordinator:
 
     def _has_open_blocking_inbox(self, project_id: int) -> bool:
         with db_manager.session() as db:
-            return (
-                db.query(ActionInboxItem.id)
-                .filter(
-                    ActionInboxItem.project_id == project_id,
-                    ActionInboxItem.status == "open",
-                    ActionInboxItem.item_type.in_(
-                        ("clarification", "approval", "scope_conflict", "circuit_breaker")
-                    ),
-                )
-                .first()
-                is not None
-            )
+            return db.query(ActionInboxItem.id).filter(ActionInboxItem.project_id == project_id, ActionInboxItem.status == "open", ActionInboxItem.item_type.in_(("clarification", "approval", "scope_conflict", "circuit_breaker"))).first() is not None
 
     def pause_project(self, project_id: int) -> dict[str, Any]:
         self._paused_projects.add(project_id)
@@ -231,7 +220,12 @@ class PipelineCoordinator:
             if not task.base_commit_sha:
                 task.base_commit_sha = "main"
             sandbox_mode = "read-only" if task.role == "qa_reviewer" else "workspace-write"
-            run = AgentRun(project_id=proj.id, task_id=task.id, executor_kind=exec_kind, agent_role=task.role, sandbox_mode=sandbox_mode, status="running", policy_snapshot=ctx_obj.policy_snapshot, context_manifest=ctx_obj.context_manifest)
+            manifest = {
+                **ctx_obj.context_manifest,
+                "model_provider": cfg.get("model_provider") or "default",
+                "model": cfg.get("model") or "default",
+            }
+            run = AgentRun(project_id=proj.id, task_id=task.id, executor_kind=exec_kind, agent_role=task.role, sandbox_mode=sandbox_mode, status="running", policy_snapshot=ctx_obj.policy_snapshot, context_manifest=manifest)
             db.add(run)
             db.flush()
             run.run_log_rel_path = run_log_rel_path(proj.id, run.id)
@@ -246,7 +240,7 @@ class PipelineCoordinator:
         event_bus.publish("task.started", f"开始执行任务 {task_key}：{task.title}", project_id=pid, task_id=task_id, agent_run_id=run_id, actor=task.role, why_reason=f"巡航模式={autonomy}，执行器={exec_kind}", next_action="在独立 Worktree 内执行并在完结后自动校验合并")
 
         result = await executor.execute(
-            ExecutionRequest(run_id=run_id, project_id=pid, task_id=task_id, worktree_path=str(wt_path), prompt=ctx_obj.prompt, agent_role=task.role, sandbox_mode=sandbox_mode, approval_policy=cfg["approval_policy"], resume_thread_id=resume_tid, timeout_seconds=180.0)
+            ExecutionRequest(run_id=run_id, project_id=pid, task_id=task_id, worktree_path=str(wt_path), prompt=ctx_obj.prompt, agent_role=task.role, sandbox_mode=sandbox_mode, approval_policy=cfg["approval_policy"], resume_thread_id=resume_tid, model_provider=cfg.get("model_provider") or None, model=cfg.get("model") or None, timeout_seconds=180.0)
         )
 
         # 离线 mock 演练模式：落盘合规阶段产物，仍走真实 Scope/Merge 状态机
@@ -310,27 +304,9 @@ class PipelineCoordinator:
                 if t_row is not None:
                     t_row.status = "awaiting_review"
                     item_type = "final_acceptance" if phase == "delivery" else "clarification"
-                    db.add(
-                        ActionInboxItem(
-                            project_id=pid,
-                            task_id=task_id,
-                            agent_run_id=run_id,
-                            item_type=item_type,
-                            status="open",
-                            title=f"{'终验确认' if phase == 'delivery' else '阶段审阅'}：{task_key}",
-                            payload={"phase": phase, "task_key": task_key, "healed_files": scope_res["healed"]},
-                        )
-                    )
+                    db.add(ActionInboxItem(project_id=pid, task_id=task_id, agent_run_id=run_id, item_type=item_type, status="open", title=f"{'终验确认' if phase == 'delivery' else '阶段审阅'}：{task_key}", payload={"phase": phase, "task_key": task_key, "healed_files": scope_res["healed"]}))
                     db.commit()
-            event_bus.publish(
-                "task.awaiting_review",
-                f"任务 {task_key} 已完成校验，等待人工{'终验' if phase == 'delivery' else '审阅'}",
-                project_id=pid,
-                task_id=task_id,
-                actor="PipelineCoordinator",
-                why_reason=f"巡航档位={autonomy}, phase={phase}",
-                next_action="在全局收件箱或双栏 Diff 评审视图通过、打回或提出增量返修",
-            )
+            event_bus.publish("task.awaiting_review", f"任务 {task_key} 已完成校验，等待人工{'终验' if phase == 'delivery' else '审阅'}", project_id=pid, task_id=task_id, actor="PipelineCoordinator", why_reason=f"巡航档位={autonomy}, phase={phase}", next_action="在全局收件箱或双栏 Diff 评审视图通过、打回或提出增量返修")
             return {"task_id": task_id, "task_key": task_key, "status": "awaiting_review"}
 
         # 自动合并（P-12 Pre-merge Rebase）

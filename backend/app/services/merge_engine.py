@@ -24,15 +24,7 @@ _PROTECTED_PREFIXES = (".gitattributes", ".delivery/locked", ".env")
 
 
 def _run_git_raw(cwd: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(cwd), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=30,
-        shell=False,
-    )
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, shell=False)
 
 
 def _parse_unified_diff_to_split(diff_text: str) -> list[dict[str, Any]]:
@@ -241,26 +233,9 @@ def evaluate_scope_and_heal(task_id: int) -> dict[str, Any]:
 
         if conflicts:
             task.status = "awaiting_review"
-            item = ActionInboxItem(
-                project_id=task.project_id,
-                task_id=task.id,
-                item_type="scope_conflict",
-                status="open",
-                title=f"并行范围冲突待确认：{task.task_key}",
-                payload={"conflict_files": conflicts, "healed_candidates": healed},
-            )
-            db.add(item)
+            db.add(ActionInboxItem(project_id=task.project_id, task_id=task.id, item_type="scope_conflict", status="open", title=f"并行范围冲突待确认：{task.task_key}", payload={"conflict_files": conflicts, "healed_candidates": healed}))
             db.commit()
-            event_bus.publish(
-                "scope.conflict",
-                f"任务 {task.task_key} 改动越界且与并行任务/保护文件冲突，保留现场待决策",
-                project_id=task.project_id,
-                task_id=task.id,
-                severity="warning",
-                actor="MergeEngine",
-                why_reason=f"冲突文件：{', '.join(conflicts)}",
-                next_action="在双栏 Diff 视图选择批准扩权、丢弃越界文件或打回",
-            )
+            event_bus.publish("scope.conflict", f"任务 {task.task_key} 改动越界且与并行任务/保护文件冲突，保留现场待决策", project_id=task.project_id, task_id=task.id, severity="warning", actor="MergeEngine", why_reason=f"冲突文件：{', '.join(conflicts)}", next_action="在双栏 Diff 视图选择批准扩权、丢弃越界文件或打回")
             return {"ok": False, "healed": [], "conflicts": conflicts}
 
         merged_healed = sorted(set(list(task.healed_scope or []) + healed))

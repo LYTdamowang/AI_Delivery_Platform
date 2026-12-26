@@ -188,15 +188,7 @@ class _AppServerSession:
         method = str(msg.get("method") or "")
         params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
         if "requestApproval" in method or "approval" in method.lower():
-            decision = await smart_approval_engine.evaluate_or_wait(
-                project_id=self.req.project_id,
-                task_id=self.req.task_id,
-                run_id=self.req.run_id,
-                worktree_path=self.req.worktree_path,
-                sandbox_mode=self.req.sandbox_mode,
-                method=method,
-                params=params,
-            )
+            decision = await smart_approval_engine.evaluate_or_wait(project_id=self.req.project_id, task_id=self.req.task_id, run_id=self.req.run_id, worktree_path=self.req.worktree_path, sandbox_mode=self.req.sandbox_mode, method=method, params=params)
             try:
                 await self._send_result(rpc_id, {"decision": decision})
             except ConnectionError:
@@ -324,52 +316,34 @@ class CodexAppServerExecutor:
             )
             await sess.notify("initialized")
 
+            thread_params: dict[str, Any] = {"cwd": req.worktree_path, "approvalPolicy": approval_policy, "sandbox": req.sandbox_mode}
+            if req.model_provider:
+                thread_params["modelProvider"] = req.model_provider
+            if req.model:
+                thread_params["model"] = req.model
+
             thread_res = None
             if req.resume_thread_id:
                 try:
-                    thread_res = await sess.request(
-                        "thread/resume",
-                        {"threadId": req.resume_thread_id, "cwd": req.worktree_path, "approvalPolicy": approval_policy, "sandbox": req.sandbox_mode},
-                    )
+                    thread_res = await sess.request("thread/resume", {"threadId": req.resume_thread_id, **thread_params})
                 except AppServerRPCError:
                     thread_res = None
             if thread_res is None:
-                thread_res = await sess.request(
-                    "thread/start",
-                    {"cwd": req.worktree_path, "approvalPolicy": approval_policy, "sandbox": req.sandbox_mode},
-                )
+                thread_res = await sess.request("thread/start", thread_params)
             thread_obj = thread_res.get("thread") if isinstance(thread_res, dict) else {}
             sess.thread_id = str((thread_obj or {}).get("id") or (thread_res or {}).get("threadId") or "")
             if not sess.thread_id:
                 return ExecutionResult(status=ExecutionStatus.FAILED, error_message="codex app-server 未返回 threadId")
 
-            turn_res = await sess.request(
-                "turn/start",
-                {"threadId": sess.thread_id, "input": [{"type": "text", "text": req.prompt}]},
-            )
+            turn_res = await sess.request("turn/start", {"threadId": sess.thread_id, "input": [{"type": "text", "text": req.prompt}]})
             turn_obj = turn_res.get("turn") if isinstance(turn_res, dict) else {}
             sess.turn_id = str((turn_obj or {}).get("id") or (turn_res or {}).get("turnId") or "")
-
             assert sess.buf.done is not None
             outcome = await asyncio.wait_for(sess.buf.done, timeout=req.timeout_seconds)
         except asyncio.TimeoutError:
-            return ExecutionResult(
-                status=ExecutionStatus.TIMEOUT,
-                output=redact_text("\n".join(sess.buf.messages) or "".join(sess.buf.deltas)),
-                thread_id=sess.thread_id or None, turn_id=sess.turn_id or None,
-                files_changed=sess.buf.files_changed,
-                input_tokens=sess.buf.input_tokens, output_tokens=sess.buf.output_tokens,
-                error_message=f"codex app-server 执行超时（>{req.timeout_seconds}s）",
-                raw_events=sess.buf.raw_events,
-            )
+            return ExecutionResult(status=ExecutionStatus.TIMEOUT, output=redact_text("\n".join(sess.buf.messages) or "".join(sess.buf.deltas)), thread_id=sess.thread_id or None, turn_id=sess.turn_id or None, files_changed=sess.buf.files_changed, input_tokens=sess.buf.input_tokens, output_tokens=sess.buf.output_tokens, error_message=f"codex app-server 执行超时（>{req.timeout_seconds}s）", raw_events=sess.buf.raw_events)
         except Exception as exc:  # noqa: BLE001
-            return ExecutionResult(
-                status=ExecutionStatus.QUOTA_HIT if is_quota_error(_fmt_exc(exc)) else ExecutionStatus.FAILED,
-                output=redact_text("\n".join(sess.buf.messages) or "".join(sess.buf.deltas)),
-                thread_id=sess.thread_id or None, files_changed=sess.buf.files_changed,
-                input_tokens=sess.buf.input_tokens, output_tokens=sess.buf.output_tokens,
-                error_message=redact_text(_fmt_exc(exc)), raw_events=sess.buf.raw_events,
-            )
+            return ExecutionResult(status=ExecutionStatus.QUOTA_HIT if is_quota_error(_fmt_exc(exc)) else ExecutionStatus.FAILED, output=redact_text("\n".join(sess.buf.messages) or "".join(sess.buf.deltas)), thread_id=sess.thread_id or None, files_changed=sess.buf.files_changed, input_tokens=sess.buf.input_tokens, output_tokens=sess.buf.output_tokens, error_message=redact_text(_fmt_exc(exc)), raw_events=sess.buf.raw_events)
         finally:
             self._sessions.pop(req.run_id, None)
             smart_approval_engine.cancel_for_run(req.run_id)
@@ -385,13 +359,7 @@ class CodexAppServerExecutor:
         if turn_status != "completed":
             st = ExecutionStatus.QUOTA_HIT if is_quota_error(err_msg + output) else ExecutionStatus.FAILED
             return ExecutionResult(status=st, output=output, thread_id=sess.thread_id, turn_id=sess.turn_id, files_changed=sess.buf.files_changed, input_tokens=sess.buf.input_tokens, output_tokens=sess.buf.output_tokens, error_message=redact_text(err_msg or turn_status), raw_events=sess.buf.raw_events)
-        return ExecutionResult(
-            status=ExecutionStatus.COMPLETED, output=output,
-            thread_id=sess.thread_id, turn_id=sess.turn_id,
-            files_changed=sess.buf.files_changed,
-            input_tokens=sess.buf.input_tokens, output_tokens=sess.buf.output_tokens,
-            raw_events=sess.buf.raw_events,
-        )
+        return ExecutionResult(status=ExecutionStatus.COMPLETED, output=output, thread_id=sess.thread_id, turn_id=sess.turn_id, files_changed=sess.buf.files_changed, input_tokens=sess.buf.input_tokens, output_tokens=sess.buf.output_tokens, raw_events=sess.buf.raw_events)
 
     async def cancel(self, run_id: int) -> bool:
         self._cancelled.add(run_id)

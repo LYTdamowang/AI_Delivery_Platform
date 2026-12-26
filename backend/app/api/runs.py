@@ -63,6 +63,11 @@ async def trigger_probe_run(project_id: int, payload: ProbeRunRequest) -> dict[s
         task.worktree_rel_path = to_posix_rel(wt_path, storage_manager.data_root)
         task.branch_name = branch
 
+        manifest = {
+            **ctx_obj.context_manifest,
+            "model_provider": cfg.get("model_provider") or "default",
+            "model": cfg.get("model") or "default",
+        }
         run = AgentRun(
             project_id=project_id,
             task_id=task.id,
@@ -71,7 +76,7 @@ async def trigger_probe_run(project_id: int, payload: ProbeRunRequest) -> dict[s
             sandbox_mode="read-only" if payload.agent_role == "qa_reviewer" else "workspace-write",
             status="running",
             policy_snapshot=ctx_obj.policy_snapshot,
-            context_manifest=ctx_obj.context_manifest,
+            context_manifest=manifest,
         )
         db.add(run)
         db.flush()
@@ -105,6 +110,8 @@ async def trigger_probe_run(project_id: int, payload: ProbeRunRequest) -> dict[s
                 sandbox_mode=sandbox_mode,
                 approval_policy=cfg["approval_policy"],
                 resume_thread_id=payload.resume_thread_id,
+                model_provider=cfg.get("model_provider") or None,
+                model=cfg.get("model") or None,
                 timeout_seconds=180.0,
                 on_event=_on_event,
             )

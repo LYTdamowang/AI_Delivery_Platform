@@ -14,8 +14,11 @@ from app.services.event_bus import event_bus
 from app.services.worktree_guard import WorktreeCorruptedError, worktree_guard
 
 
-def mark_task_quota_blocked(task_id: int, *, resets_at: datetime | None = None, backoff_seconds: int = 300) -> dict[str, Any]:
+def mark_task_quota_blocked(task_id: int, *, resets_at: datetime | None = None, backoff_seconds: int | None = None) -> dict[str, Any]:
     """QUOTA_HIT 无损休眠：保留 Worktree 代码，retry_count 不增加，写入 wake_at（P-18）。"""
+    if backoff_seconds is None:
+        from app.services.codex_settings import resolve_effective_channel
+        backoff_seconds = 60 if resolve_effective_channel()["is_third_party"] else 300
     wake_dt = resets_at or (datetime.now(UTC) + timedelta(seconds=backoff_seconds))
     with db_manager.session() as db:
         task = db.get(Task, task_id)
