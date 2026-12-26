@@ -189,10 +189,27 @@ async def seal_phase(project_id: int, phase: str) -> dict[str, Any]:
     report_file.parent.mkdir(parents=True, exist_ok=True)
     report_file.write_text(report_md, encoding="utf-8")
 
-    # 提交阶段报告与图表并打不可篡改 Git Tag
+    # 提交阶段报告、文档与图表并打不可篡改 Git Tag
     _git(repo_path, ["add", "docs/", "artifacts/"])
     _git(repo_path, [*_GIT_IDENTITY, "commit", "-q", "-m", f"chore(seal): seal phase {phase} as {tag_name}"])
     _git(repo_path, ["tag", "-f", "-a", tag_name, "-m", f"Stage seal {phase} v{ver_no}"])
+
+    # 登记阶段内全部正式 Markdown 文档基线版本（供后续返修级联 v1 -> v2 追踪）
+    phase_docs_dir = repo_path / "docs" / sub
+    if phase_docs_dir.is_dir():
+        for doc_file in sorted(phase_docs_dir.glob("*.md")):
+            if doc_file.name.startswith("stage-report-"):
+                continue
+            register_artifact_version(
+                project_id,
+                phase,
+                "spec_doc",
+                doc_file.stem,
+                doc_file.relative_to(repo_path).as_posix(),
+                doc_file.read_bytes(),
+                is_client_deliverable=True,
+                git_tag=tag_name,
+            )
 
     art_info = register_artifact_version(
         project_id,
