@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import shutil
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -20,6 +22,7 @@ from app.services.document_ingestor import (
     list_project_tocs,
 )
 from app.services.event_bus import event_bus
+from app.services.template_manager import apply_template_to_repo
 from app.services.worktree_guard import worktree_guard
 
 router = APIRouter(prefix="/projects")
@@ -30,7 +33,17 @@ class ProjectCreateRequest(BaseModel):
     autonomy_mode: str = "auto_pilot"  # auto_pilot | milestone_gated | step_by_step
     showcase_profile: str = "web_app"  # web_app | mobile_app | backend_api | cli_or_agent
     priority: int = 0
+    template_id: int | None = None
+    due_date: str | None = None
     requirement_text: str = ""
+
+
+class ProjectUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    autonomy_mode: str | None = None
+    showcase_profile: str | None = None
+    priority: int | None = None
+    due_date: str | None = None
 
 
 class RequirementTextRequest(BaseModel):
@@ -53,6 +66,9 @@ def _project_dict(p: Project) -> dict[str, Any]:
         "autonomy_mode": p.autonomy_mode,
         "showcase_profile": p.showcase_profile,
         "priority": p.priority,
+        "template_id": p.template_id,
+        "remote_git_url": p.remote_git_url,
+        "due_date": p.due_date.isoformat() if p.due_date else None,
         "repo_rel_path": p.repo_rel_path,
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "updated_at": p.updated_at.isoformat() if p.updated_at else None,
@@ -103,6 +119,8 @@ def create_project(payload: ProjectCreateRequest) -> dict[str, Any]:
             autonomy_mode=payload.autonomy_mode,
             showcase_profile=payload.showcase_profile,
             priority=payload.priority,
+            template_id=payload.template_id,
+            due_date=datetime.fromisoformat(payload.due_date) if payload.due_date else None,
             repo_rel_path="pending",
         )
         db.add(proj)
@@ -111,6 +129,9 @@ def create_project(payload: ProjectCreateRequest) -> dict[str, Any]:
         proj.repo_rel_path = to_posix_rel(repo_path, storage_manager.data_root)
         db.commit()
         db.refresh(proj)
+
+    if payload.template_id is not None:
+        apply_template_to_repo(payload.template_id, repo_path)
 
     event_bus.publish(
         "project.created",
@@ -136,6 +157,47 @@ def get_project(project_id: int) -> dict[str, Any]:
         data = _project_dict(proj)
     data["tocs"] = list_project_tocs(project_id)
     return data
+
+
+@router.patch("/{project_id}")
+def update_project(project_id: int, payload: ProjectUpdateRequest) -> dict[str, Any]:
+    with db_manager.session() as db:
+        proj = db.get(Project, project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail="项目不存在")
+        if payload.name is not None:
+            proj.name = payload.name.strip()
+        if payload.autonomy_mode is not None:
+            proj.autonomy_mode = payload.autonomy_mode
+        if payload.showcase_profile is not None:
+            proj.showcase_profile = payload.showcase_profile
+        if payload.priority is not None:
+            proj.priority = payload.priority
+        if payload.due_date is not None:
+            proj.due_date = datetime.fromisoformat(payload.due_date) if payload.due_date else None
+        db.commit()
+        db.refresh(proj)
+        return _project_dict(proj)
+
+
+@router.delete("/{project_id}")
+def archive_and_delete_project(project_id: int) -> dict[str, Any]:
+    with db_manager.session() as db:
+        proj = db.get(Project, project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail="项目不存在")
+        repo_path = (storage_manager.data_root / proj.repo_rel_path).resolve()
+        slug = proj.slug
+        db.delete(proj)
+        db.commit()
+    quarantine_path = None
+    if repo_path.exists() and repo_path.is_relative_to(storage_manager.data_root.resolve()):
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        dest = storage_manager.quarantine_dir / f"archived_proj_{project_id}_{slug}_{ts}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(repo_path), str(dest))
+        quarantine_path = to_posix_rel(dest, storage_manager.data_root)
+    return {"deleted": True, "project_id": project_id, "archived_repo_rel_path": quarantine_path}
 
 
 @router.post("/{project_id}/requirements/text")
