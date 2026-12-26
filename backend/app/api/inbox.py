@@ -72,8 +72,13 @@ def resolve_inbox_item(item_id: int, payload: InboxResolveRequest) -> dict[str, 
         serialized = _serialize(item)
 
     resumed_live = False
+    review_result: dict[str, Any] | None = None
     if serialized["item_type"] == "approval":
         resumed_live = smart_approval_engine.resolve(item_id, payload.decision)
+    elif serialized["item_type"] in ("scope_conflict", "final_acceptance") and serialized["task_id"]:
+        from app.services.merge_engine import review_task
+        if payload.decision in ("approve", "approve_expand_scope", "discard_extra", "reject"):
+            review_result = review_task(serialized["task_id"], payload.decision, payload.note)
 
     event_bus.publish(
         "inbox.resolved",
@@ -86,4 +91,7 @@ def resolve_inbox_item(item_id: int, payload: InboxResolveRequest) -> dict[str, 
         next_action="已唤醒原 Codex 回合继续执行" if resumed_live else "记录决议供流水线后续步骤读取",
         details={"inbox_item_id": item_id, "decision": payload.decision, "resumed_live": resumed_live},
     )
-    return {**serialized, "resumed_live": resumed_live}
+    out = {**serialized, "resumed_live": resumed_live}
+    if review_result is not None:
+        out["review_result"] = review_result
+    return out
