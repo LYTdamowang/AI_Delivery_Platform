@@ -230,3 +230,86 @@ def test_overview_enrichment_and_merge_cleanup_resilience(isolated_env, api_clie
         assert t_after.status == "completed"
         assert t_after.worktree_rel_path is None
         assert t_after.merged_commit_sha
+
+
+def test_zero_diff_merge_never_hijacks_prior_seal_commit(isolated_env, api_client):
+    """零改动任务合并不得返回 main 旧提交（如 chore(seal):）导致虚构越界 Diff。"""
+    import subprocess
+    from app.core.storage import storage_manager, to_posix_rel
+    from app.services.merge_engine import extract_commit_split_diff
+
+    pid = api_client.post("/api/v1/projects", json={"name": "ZeroDiffProj"}).json()["id"]
+    with db_manager.session() as db:
+        proj = db.get(Project, pid)
+        abs_repo = (storage_manager.data_root / proj.repo_rel_path).resolve()
+        seal_file = abs_repo / "docs" / "04-development" / "stage-report-04.md"
+        seal_file.parent.mkdir(parents=True, exist_ok=True)
+        seal_file.write_text("# Seal 04\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(abs_repo), "add", "-A"], check=True)
+        subprocess.run(
+            ["git", "-C", str(abs_repo), "-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "chore(seal): seal phase implementation as stage/04-v1"],
+            check=True,
+        )
+        seal_sha = subprocess.run(["git", "-C", str(abs_repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        assert extract_commit_split_diff(abs_repo, seal_sha) == []
+
+        task = Task(project_id=pid, task_key="verify-qa", phase="verification", role="qa_reviewer", title="ZeroDiffQA", status="running", files_scope=["docs/05-verification/"])
+        db.add(task)
+        db.flush()
+        wt, branch = worktree_guard.create_worktree(pid, task.id, abs_repo)
+        task.worktree_rel_path = to_posix_rel(wt, storage_manager.data_root)
+        task.branch_name = branch
+        tid = task.id
+        db.commit()
+
+    res = merge_task_worktree(tid)
+    assert res["merged"] is True
+    assert res["merged_commit_sha"] == ""
+    with db_manager.session() as db:
+        t_after = db.get(Task, tid)
+        assert t_after is not None and t_after.status == "completed"
+        assert t_after.merged_commit_sha is None
+
+
+def test_empty_custom_api_self_heals_to_chatgpt_oauth(api_client, monkeypatch):
+    """无自定义 Profile 且无第三方 Provider / OPENAI_API_KEY 时，custom_api 自动回退 chatgpt_oauth。"""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    res = api_client.put(
+        "/api/v1/settings/codex",
+        json={"connection_mode": "custom_api", "api_source": "platform_profile", "active_profile_id": "", "model_provider": ""},
+    )
+    assert res.status_code == 200
+    st = res.json()["status"]
+    assert st["connection_mode"] == "chatgpt_oauth"
+    assert st["auth_mode"] == "chatgpt_oauth"
+
+
+def test_affirmative_chat_approves_awaiting_review_delivery_task(isolated_env, api_client):
+    """终验 awaiting_review 状态下发送肯定词（如 '你来决定'）直接合并完成交付。"""
+    from app.core.storage import storage_manager, to_posix_rel
+    from app.models import ActionInboxItem
+
+    pid = api_client.post("/api/v1/projects", json={"name": "AffirmProj"}).json()["id"]
+    with db_manager.session() as db:
+        proj = db.get(Project, pid)
+        abs_repo = (storage_manager.data_root / proj.repo_rel_path).resolve()
+        task = Task(project_id=pid, task_key="delivery-pack", phase="delivery", role="doc_sync", title="Delivery", status="awaiting_review", files_scope=["docs/06-delivery/", "README.md"], requires_review=True)
+        db.add(task)
+        db.flush()
+        wt, branch = worktree_guard.create_worktree(pid, task.id, abs_repo)
+        (wt / "README.md").write_text("# Done\n", encoding="utf-8")
+        task.worktree_rel_path = to_posix_rel(wt, storage_manager.data_root)
+        task.branch_name = branch
+        db.add(ActionInboxItem(project_id=pid, task_id=task.id, item_type="final_acceptance", status="open", title="终验确认：delivery-pack", payload={}))
+        tid = task.id
+        db.commit()
+
+    chat = api_client.post(f"/api/v1/projects/{pid}/chat", json={"message": "你来决定"})
+    assert chat.status_code == 200, chat.text
+    assert chat.json()["mode"] == "approved_and_merged"
+    assert chat.json()["merged"] is True
+    with db_manager.session() as db:
+        t_after = db.get(Task, tid)
+        assert t_after is not None and t_after.status == "completed"
+        assert db.query(ActionInboxItem).filter(ActionInboxItem.project_id == pid, ActionInboxItem.status == "open").count() == 0
+

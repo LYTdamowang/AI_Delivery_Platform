@@ -61,8 +61,21 @@ def _parse_unified_diff_to_split(diff_text: str) -> list[dict[str, Any]]:
     return rows
 
 
+_PLATFORM_AUDIT_PREFIXES = (
+    "docs/04-development/task-logs/",
+    "artifacts/diagrams/",
+    "artifacts/screenshots/",
+    "artifacts/reports/",
+)
+
+
+def _is_platform_audit_path(rel_path: str) -> bool:
+    norm = normalize_scope_entry(rel_path)
+    return norm.startswith(_PLATFORM_AUDIT_PREFIXES) or ("/stage-report-" in f"/{norm}" and norm.endswith(".md"))
+
+
 def _scope_status(rel_path: str, declared: list[str], healed: list[str]) -> str:
-    if not declared:
+    if not declared or _is_platform_audit_path(rel_path):
         return "declared_scope"
     if path_matches_scope(rel_path, declared):
         return "declared_scope"
@@ -100,6 +113,9 @@ def _collect_changed_paths(wt_path: Path, repo_path: Path, base_ref: str) -> lis
 
 def extract_commit_split_diff(repo_path: Path, sha: str, declared: list[str] | None = None, healed: list[str] | None = None) -> list[dict[str, Any]]:
     """提取任意提交（含 --no-ff 双父 Merge Commit 与根提交）的双栏结构化 Diff。"""
+    subj = _run_git_raw(repo_path, ["log", "-1", "--format=%s", sha]).stdout.strip()
+    if subj.startswith("chore(seal):"):
+        return []
     dec = declared or []
     heal = healed or []
     has_parent = _run_git_raw(repo_path, ["rev-parse", "--verify", f"{sha}^1"]).returncode == 0
@@ -303,7 +319,7 @@ def merge_task_worktree(task_id: int) -> dict[str, Any]:
         row = db.get(Task, task_id)
         if row is not None:
             row.status = "completed"
-            row.merged_commit_sha = sha
+            row.merged_commit_sha = sha or None
             row.worktree_rel_path = None
             row.completed_at = datetime.now(UTC)
             db.commit()

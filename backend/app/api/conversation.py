@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -23,11 +24,17 @@ from app.executors import shared_app_server_executor
 from app.models import ActionInboxItem, AgentRun, Project, Task
 from app.services.document_ingestor import ingest_requirement_text, list_project_tocs
 from app.services.event_bus import event_bus
+from app.services.merge_engine import review_task
 from app.services.pipeline_coordinator import pipeline_coordinator
 from app.services.run_logger import append_run_log, read_run_logs
 from app.services.smart_approval import smart_approval_engine
 
 router = APIRouter(prefix="/projects")
+
+_AFFIRMATIVE_RE = re.compile(
+    r"^(通过|确认|同意|可以|没问题|好|好的|行|ok|yes|approve|你来决定|交给你|直接完成|确认终验)[!！。.,，\s]*$",
+    re.IGNORECASE,
+)
 
 
 class ProjectChatRequest(BaseModel):
@@ -230,21 +237,37 @@ async def send_project_chat(project_id: int, payload: ProjectChatRequest) -> dic
     if await shared_app_server_executor.steer_project(project_id, msg):
         return {"mode": "steered_live", "ok": True}
 
-    # 3. 尚无需求与任务 → 自动作为需求摄入并启动 Codex 自主交付
+    # 3. 存在 awaiting_review 任务：肯定回复直接通过并合并封板；具体意见则清理旧终验待办并返修
+    review_target = next((t for t in tasks if t.status == "awaiting_review"), None)
+    if review_target is not None and _AFFIRMATIVE_RE.match(msg):
+        with db_manager.session() as db:
+            db.query(ActionInboxItem).filter(
+                ActionInboxItem.project_id == project_id,
+                ActionInboxItem.task_id == review_target.id,
+                ActionInboxItem.status == "open",
+                ActionInboxItem.item_type.in_(("final_acceptance", "scope_conflict", "clarification")),
+            ).update({"status": "resolved", "resolution": {"decision": "approve", "note": msg}})
+            db.commit()
+        merged = review_task(review_target.id, "approve_expand_scope", msg)
+        await pipeline_coordinator._try_seal_phase(project_id, review_target.phase)
+        pipeline_coordinator._sync_current_phase(project_id)
+        return {"mode": "approved_and_merged", "task_id": review_target.id, "merged": merged.get("merged", False)}
+
+    # 4. 尚无需求与任务 → 自动作为需求摄入并启动 Codex 自主交付
     has_tocs = len(list_project_tocs(project_id)) > 0
-    if not has_tocs and not any(t.status == "completed" for t in tasks):
+    if not has_tocs and not tasks:
         ingest_requirement_text(proj, msg, "requirement.md")
         pipeline_coordinator.start_background(project_id)
         return {"mode": "ingested_and_started", "ok": True}
 
-    # 4. 全部任务已完成 → 自动派生增量返修 Revision Task 并后台执行
+    # 4.5 全部任务已完成 → 自动派生增量返修 Revision Task 并后台执行
     if tasks and all(t.status == "completed" for t in tasks):
         rev = pipeline_coordinator.create_revision_task(project_id, msg)
         pipeline_coordinator.start_background(project_id)
         return {"mode": "revision_started", "revision": rev}
 
-    # 5. 恢复失败/暂停/待审任务并携带指示继续
-    target = next((t for t in tasks if t.status in ("failed", "paused", "awaiting_review", "blocked_quota")), None)
+    # 5. 恢复失败/暂停/待审任务并携带指示继续（清理旧阻塞待办防重复堆积）
+    target = review_target or next((t for t in tasks if t.status in ("failed", "paused", "blocked_quota")), None)
     if target is None:
         target = next((t for t in tasks if t.status in ("ready", "pending")), None)
     if target is not None:
@@ -258,8 +281,8 @@ async def send_project_chat(project_id: int, payload: ProjectChatRequest) -> dic
                     ActionInboxItem.project_id == project_id,
                     ActionInboxItem.task_id == target.id,
                     ActionInboxItem.status == "open",
-                    ActionInboxItem.item_type.in_(("circuit_breaker", "scope_conflict")),
-                ).update({"status": "resolved", "resolution": {"decision": "steered", "note": msg}})
+                    ActionInboxItem.item_type.in_(("circuit_breaker", "scope_conflict", "final_acceptance")),
+                ).update({"status": "resolved", "resolution": {"decision": "rework", "note": msg}})
                 db.commit()
     pipeline_coordinator.start_background(project_id)
     return {"mode": "resumed_with_instruction", "task_id": target.id if target else None}

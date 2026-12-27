@@ -12,6 +12,7 @@ const SCOPE_BADGE: Record<string, { label: string; cls: string }> = {
   declared_scope: { label: '声明范围内', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   healed_scope: { label: '自动扩权', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
   out_of_scope: { label: '越界待确认', cls: 'bg-amber-50 text-amber-800 border-amber-300' },
+  merged_expanded: { label: '已合并扩权', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
 };
 
 export default function TaskDiffViewer({ projectId, task }: Props) {
@@ -107,7 +108,8 @@ export default function TaskDiffViewer({ projectId, task }: Props) {
         <div className="space-y-3">
           <div className="flex gap-2 flex-wrap">
             {files.map((f, idx) => {
-              const badge = SCOPE_BADGE[f.scope_status] ?? SCOPE_BADGE.declared_scope;
+              const badgeKey = f.scope_status === 'out_of_scope' && task.status === 'completed' ? 'merged_expanded' : f.scope_status;
+              const badge = SCOPE_BADGE[badgeKey] ?? SCOPE_BADGE.declared_scope;
               return (
                 <button
                   key={f.path}

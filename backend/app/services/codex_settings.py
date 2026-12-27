@@ -101,13 +101,26 @@ def resolve_effective_channel(
         eff_provider = str(c.get("model_provider") or d.get("default_provider") or "openai").strip() or "openai"
         eff_model = str(c.get("model") or d.get("default_model") or "").strip()
         matched = next((p for p in d.get("providers") or [] if p.get("id") == eff_provider), None)
+        has_env_key = bool(matched and matched.get("env_key_present"))
+        # 防误切自愈：custom_api 下若无平台 Profile、无非 openai Provider 且无 OPENAI_API_KEY，则回退官方 OAuth
+        if eff_provider.lower() == "openai" and not has_env_key:
+            return {
+                "connection_mode": "chatgpt_oauth",
+                "api_source": api_source,
+                "effective_provider": "openai",
+                "effective_model": eff_model,
+                "is_third_party": False,
+                "env_key_present": False,
+                "custom_provider_config": None,
+                "discovery": d,
+            }
         return {
             "connection_mode": "custom_api",
             "api_source": "codex_config",
             "effective_provider": eff_provider,
             "effective_model": eff_model,
             "is_third_party": True,
-            "env_key_present": bool(matched and matched.get("env_key_present")),
+            "env_key_present": has_env_key,
             "custom_provider_config": None,
             "discovery": d,
         }

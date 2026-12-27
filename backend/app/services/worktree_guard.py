@@ -341,6 +341,11 @@ class WorktreeGuard:
             _run_git(wt, ["rebase", "--abort"], ceiling_dirs=(wt.parent,))
             raise WorktreeMergeConflictError(f"Rebase {target_branch} 冲突（已自动 abort 保留现场）: {err}")
 
+        wt_head = _run_git(wt, ["rev-parse", "HEAD"], ceiling_dirs=(wt.parent,)).stdout.strip()
+        target_head = _run_git(repo, ["rev-parse", target_branch], ceiling_dirs=(repo.parent,)).stdout.strip()
+        if wt_head and target_head and wt_head == target_head:
+            return ""
+
         merge_cp = _run_git(
             repo,
             [*_GIT_IDENTITY, "merge", "--no-ff", branch_name, "-m", f"merge({branch_name}): {commit_message}"],

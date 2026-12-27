@@ -37,7 +37,7 @@ export default function InboxAndBoardPage() {
   });
 
   const connReady = Boolean(codex?.status.installed && codex?.status.authenticated);
-  const connLabel = codex?.connection_mode === 'custom_api'
+  const connLabel = codex?.status.connection_mode === 'custom_api'
     ? `自定义 API · ${codex.status.effective_provider || '已配置'}`
     : connReady
       ? 'ChatGPT 账号已就绪'

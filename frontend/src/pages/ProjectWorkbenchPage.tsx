@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, BarChart3, GitBranch, MessageSquare, Package } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { useProjectDag } from '../api/m2';
 import { useEventStream } from '../hooks/useEventStream';
 import ArtifactExplorerPanel from '../components/artifacts/ArtifactExplorerPanel';
 import DeliveryExportPanel from '../components/artifacts/DeliveryExportPanel';
+import LocalGitStatusCard from '../components/artifacts/LocalGitStatusCard';
 import EfficiencyMetricsPanel from '../components/metrics/EfficiencyMetricsPanel';
 import TaskDiffViewer from '../components/review/TaskDiffViewer';
 import ProjectCodexConsole from '../components/terminal/ProjectCodexConsole';
@@ -34,15 +35,19 @@ export default function ProjectWorkbenchPage() {
 
   const nodes = dag?.nodes ?? [];
   const edges = dag?.edges ?? [];
+  const lastAutoTaskIdRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (nodes.length > 0 && (selectedTaskId === null || !nodes.some((n) => n.id === selectedTaskId))) {
-      const preferred =
-        nodes.find((n) => n.status === 'running') ??
-        nodes.find((n) => n.status === 'awaiting_review') ??
-        nodes.find((n) => n.status === 'failed') ??
-        nodes[nodes.length - 1];
-      setSelectedTaskId(preferred.id);
+    if (nodes.length === 0) return;
+    const focus =
+      nodes.find((n) => n.status === 'running') ??
+      nodes.find((n) => n.status === 'awaiting_review') ??
+      nodes.find((n) => n.status === 'failed');
+    if (focus && focus.id !== lastAutoTaskIdRef.current) {
+      lastAutoTaskIdRef.current = focus.id;
+      setSelectedTaskId(focus.id);
+    } else if (selectedTaskId === null || !nodes.some((n) => n.id === selectedTaskId)) {
+      setSelectedTaskId((focus ?? nodes[nodes.length - 1]).id);
     }
   }, [nodes, selectedTaskId]);
 
@@ -102,7 +107,7 @@ export default function ProjectWorkbenchPage() {
         currentPhase={project?.current_phase ?? 'requirements'}
         isRunning={Boolean(conv?.is_running)}
         tasks={nodes}
-        openInboxCount={conv?.open_inbox.length ?? 0}
+        openInbox={conv?.open_inbox ?? []}
       />
 
       {tab === 'console' && (
@@ -148,6 +153,7 @@ export default function ProjectWorkbenchPage() {
               暂无任务变更，请在「实时对话与执行」启动项目。
             </div>
           )}
+          <LocalGitStatusCard projectId={idNum} />
         </div>
       )}
 

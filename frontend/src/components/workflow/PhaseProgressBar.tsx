@@ -1,6 +1,11 @@
 import { useState } from 'react';
-import { AlertCircle, CheckCircle2, Pause, Play, RefreshCw } from 'lucide-react';
-import { usePausePipeline, useRecoverPipeline, useStartPipeline } from '../../api/m2';
+import { AlertCircle, Check, CheckCircle2, Pause, Play, RefreshCw } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { apiRequest } from '../../api/client';
+import { convKeys } from '../../api/conversation';
+import { m1Keys } from '../../api/m1';
+import { m2Keys, usePausePipeline, useRecoverPipeline, useStartPipeline } from '../../api/m2';
+import { m5Keys } from '../../api/m5';
 import type { TaskNode } from '../../types/m2';
 
 const PHASE_LIST = [
@@ -17,7 +22,7 @@ interface Props {
   currentPhase: string;
   isRunning: boolean;
   tasks: TaskNode[];
-  openInboxCount: number;
+  openInbox: Array<{ id: number; task_id: number | null; item_type: string; title: string }>;
 }
 
 export default function PhaseProgressBar({
@@ -25,12 +30,16 @@ export default function PhaseProgressBar({
   currentPhase,
   isRunning,
   tasks,
-  openInboxCount,
+  openInbox,
 }: Props) {
+  const qc = useQueryClient();
   const startMut = useStartPipeline(projectId);
   const pauseMut = usePausePipeline(projectId);
   const recoverMut = useRecoverPipeline(projectId);
   const [errMsg, setErrMsg] = useState('');
+  const [approving, setApproving] = useState(false);
+
+  const openInboxCount = openInbox.length;
 
   const curIdx = Math.max(0, PHASE_LIST.findIndex((p) => p.key === currentPhase));
   const runningTask = tasks.find((t) => t.status === 'running');
@@ -58,6 +67,37 @@ export default function PhaseProgressBar({
       await recoverMut.mutateAsync();
     } catch (ex) {
       setErrMsg(ex instanceof Error ? ex.message : '恢复失败');
+    }
+  };
+
+  const onApproveReview = async () => {
+    if (!reviewTask) return;
+    setApproving(true);
+    setErrMsg('');
+    try {
+      const matched = openInbox.find(
+        (i) => i.task_id === reviewTask.id && (i.item_type === 'final_acceptance' || i.item_type === 'scope_conflict'),
+      );
+      if (matched) {
+        await apiRequest(`/inbox/${matched.id}/resolve`, {
+          method: 'POST',
+          body: JSON.stringify({ decision: 'approve_expand_scope', note: '顶栏一键确认通过' }),
+        });
+      } else {
+        await apiRequest(`/tasks/${reviewTask.id}/review`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'approve_expand_scope', note: '顶栏一键确认通过' }),
+        });
+      }
+      void qc.invalidateQueries({ queryKey: m2Keys.tasks(projectId) });
+      void qc.invalidateQueries({ queryKey: convKeys.conversation(projectId) });
+      void qc.invalidateQueries({ queryKey: m1Keys.inbox });
+      void qc.invalidateQueries({ queryKey: m1Keys.projects });
+      void qc.invalidateQueries({ queryKey: m5Keys.localGit(projectId) });
+    } catch (ex) {
+      setErrMsg(ex instanceof Error ? ex.message : '确认合并失败');
+    } finally {
+      setApproving(false);
     }
   };
 
@@ -120,6 +160,16 @@ export default function PhaseProgressBar({
             >
               <Pause className="w-3.5 h-3.5" />
               <span>暂停</span>
+            </button>
+          ) : reviewTask ? (
+            <button
+              type="button"
+              onClick={() => void onApproveReview()}
+              disabled={approving}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>{approving ? '合并中…' : reviewTask.phase === 'delivery' ? '确认终验并完成交付' : '确认通过并合并'}</span>
             </button>
           ) : failedTask ? (
             <button
