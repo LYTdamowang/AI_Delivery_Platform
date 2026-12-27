@@ -8,6 +8,7 @@ from app.api import (
     artifacts,
     assets,
     codex_settings,
+    conversation,
     delivery,
     health,
     inbox,
@@ -25,6 +26,7 @@ api_router.include_router(system.router, tags=["system"])
 api_router.include_router(codex_settings.router, tags=["codex"])
 api_router.include_router(inbox.router, tags=["inbox"])
 api_router.include_router(projects.router, tags=["projects"])
+api_router.include_router(conversation.router, tags=["conversation"])
 api_router.include_router(pipeline.router, tags=["pipeline"])
 api_router.include_router(tasks.router, tags=["tasks"])
 api_router.include_router(artifacts.router, tags=["artifacts"])

@@ -54,8 +54,10 @@ class ExecutionRequest:
     sandbox_mode: str = "workspace-write"  # workspace-write | read-only
     approval_policy: str = "on-request"
     resume_thread_id: str | None = None
+    connection_mode: str = "chatgpt_oauth"  # chatgpt_oauth | custom_api
     model_provider: str | None = None
     model: str | None = None
+    custom_provider_config: dict[str, Any] | None = None
     timeout_seconds: float = 1800.0
     on_event: Callable[[str, str, dict[str, Any]], None] | None = None
 
@@ -129,10 +131,21 @@ class CodexExecExecutor:
             req.worktree_path,
             "--skip-git-repo-check",
         ]
+        if req.custom_provider_config:
+            prof = req.custom_provider_config
+            env["AI_DELIVERY_CUSTOM_API_KEY"] = str(prof.get("api_key") or "")
+            q = json.dumps
+            argv.extend([
+                "-c", 'model_provider="platform_custom"',
+                "-c", f'model_providers.platform_custom.name={q(str(prof.get("name") or "Custom"))}',
+                "-c", f'model_providers.platform_custom.base_url={q(str(prof.get("base_url") or ""))}',
+                "-c", 'model_providers.platform_custom.env_key="AI_DELIVERY_CUSTOM_API_KEY"',
+                "-c", 'model_providers.platform_custom.wire_api="responses"',
+            ])
+        elif req.model_provider:
+            argv.extend(["-c", f'model_provider="{req.model_provider}"'])
         if req.model:
             argv.extend(["-m", req.model])
-        if req.model_provider:
-            argv.extend(["-c", f'model_provider="{req.model_provider}"'])
         argv.append(req.prompt)
         res = await process_supervisor.run_command(
             argv, cwd=req.worktree_path, env=env, timeout=req.timeout_seconds

@@ -20,6 +20,21 @@ from app.services.document_ingestor import list_project_tocs, load_toc_index
 INLINE_CHAR_BUDGET = 12_000
 LONG_PRD_SPLIT_THRESHOLD = 20_000
 
+_PHASE_DELIVERABLE_CONTRACTS: dict[str, str] = {
+    "requirements": "请产出 `docs/01-requirements/requirement-spec.md`（含业务目标、功能清单与可验证 AC 验收标准）；若存在无法合理默认假设的重大业务歧义，请调用 `report_clarifications`。",
+    "architecture": "请产出 `docs/02-architecture/architecture.md`（含 Mermaid 架构图与模块边界）及可选的 `docs/02-architecture/tasks.json` 实施任务拆分。",
+    "prototype": "请产出可免环境离线打开的交互原型 `docs/03-prototype/index.html` 与演示页 `artifacts/demo/index.html`。",
+    "implementation": "请在当前 Worktree 完成真实可运行业务代码与自动化单元测试（严禁伪造空壳 `assert True` 测试），并确保本地构建/测试通过。",
+    "verification": "请检查/补全环境依赖、实跑全部自动化测试与构建命令，修复任何报错，并产出真实结论摘要 `docs/05-verification/test-plan.md`。",
+    "delivery": "请更新根目录 `README.md` 与 `docs/06-delivery/user-manual.md`，确保部署步骤、入口与验收说明与实际代码一致。",
+}
+
+_AUTONOMOUS_ENV_RULE = (
+    "## 自主环境适配与硬边界上报准则\n"
+    "- 请自行检测当前项目所需的依赖与工具链：工作区内缺失的依赖（如 `.venv`、pip 包、`node_modules` 等）请主动安装适配后继续开发；\n"
+    "- 若遇到宿主机 OS 物理上无法满足的硬限制（例如在 Windows 上编译 macOS/iOS `xcodebuild` 工程），请勿死循环重试，立即调用 MCP 工具 `report_clarifications` 向人工清晰汇报限制原因与备选方案（如降级静态代码审查/切换构建机），交由人工决策。"
+)
+
 
 @dataclass
 class AssembledContext:
@@ -135,6 +150,12 @@ def assemble_context(
     policy_blocks, policy_snapshot = _select_policies(phase, stack_tags or [])
     if policy_blocks:
         parts.append("## 适用项目规范（完整注入，零截断）\n" + "\n\n".join(policy_blocks))
+
+    # 1.5 自主环境适配准则与阶段明确交付物契约
+    parts.append(_AUTONOMOUS_ENV_RULE)
+    contract_hint = _PHASE_DELIVERABLE_CONTRACTS.get(phase)
+    if contract_hint:
+        parts.append(f"## 本阶段交付物要求（{phase}）\n{contract_hint}")
 
     # 2. 任务边界契约
     if task is not None:

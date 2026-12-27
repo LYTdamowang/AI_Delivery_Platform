@@ -15,7 +15,8 @@ interface CacheEntry {
   updatedAt: number;
 }
 
-type Listener = (keyPrefix?: QueryKey) => void;
+type NotifyKind = 'data' | 'invalidate';
+type Listener = (kind: NotifyKind, keyPrefix?: QueryKey) => void;
 
 function keyStartsWith(key: QueryKey, prefix: QueryKey): boolean {
   if (prefix.length > key.length) return false;
@@ -39,6 +40,7 @@ export interface QueryClientOptions {
 export class QueryClient {
   private cache = new Map<string, CacheEntry>();
   private keys = new Map<string, QueryKey>();
+  private inflight = new Map<string, Promise<unknown>>();
   private listeners = new Set<Listener>();
   public readonly staleTime: number;
 
@@ -55,7 +57,24 @@ export class QueryClient {
     const id = serializeKey(key);
     this.keys.set(id, key);
     this.cache.set(id, { data, updatedAt: Date.now() });
-    this.notify(key);
+    // Notify subscribers with 'data' so they update state WITHOUT refetching (fixes infinite loop).
+    this.notify('data', key);
+  }
+
+  fetchQuery<T = unknown>(key: QueryKey, fn: () => Promise<T>): Promise<T> {
+    const id = serializeKey(key);
+    const existing = this.inflight.get(id);
+    if (existing) return existing as Promise<T>;
+    const promise = fn()
+      .then((result) => {
+        this.setQueryData(key, result);
+        return result;
+      })
+      .finally(() => {
+        this.inflight.delete(id);
+      });
+    this.inflight.set(id, promise);
+    return promise;
   }
 
   subscribe(listener: Listener): () => void {
@@ -65,8 +84,8 @@ export class QueryClient {
     };
   }
 
-  private notify(prefix?: QueryKey): void {
-    this.listeners.forEach((fn) => fn(prefix));
+  private notify(kind: NotifyKind, prefix?: QueryKey): void {
+    this.listeners.forEach((fn) => fn(kind, prefix));
   }
 
   async invalidateQueries(opts?: { queryKey?: QueryKey }): Promise<void> {
@@ -75,7 +94,7 @@ export class QueryClient {
       this.cache.forEach((entry) => {
         entry.updatedAt = 0;
       });
-      this.notify(undefined);
+      this.notify('invalidate', undefined);
       return;
     }
     this.keys.forEach((k, id) => {
@@ -84,19 +103,13 @@ export class QueryClient {
         if (entry) entry.updatedAt = 0;
       }
     });
-    this.notify(prefix);
+    this.notify('invalidate', prefix);
   }
 }
 
 const QueryClientContext = createContext<QueryClient | null>(null);
 
-export function QueryClientProvider({
-  client,
-  children,
-}: {
-  client: QueryClient;
-  children: ReactNode;
-}) {
+export function QueryClientProvider({ client, children }: { client: QueryClient; children: ReactNode }) {
   return <QueryClientContext.Provider value={client}>{children}</QueryClientContext.Provider>;
 }
 
@@ -132,48 +145,59 @@ export function useQuery<TData>(options: UseQueryOptions<TData>): UseQueryResult
   const fnRef = useRef(options.queryFn);
   fnRef.current = options.queryFn;
   const enabled = options.enabled ?? true;
+  const mountedRef = useRef(true);
 
-  const [data, setData] = useState<TData | undefined>(() =>
-    client.getQueryData<TData>(options.queryKey),
-  );
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const [data, setData] = useState<TData | undefined>(() => client.getQueryData<TData>(options.queryKey));
   const [error, setError] = useState<Error | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(
-    enabled && client.getQueryData(options.queryKey) === undefined,
-  );
+  const [isLoading, setIsLoading] = useState<boolean>(enabled && client.getQueryData(options.queryKey) === undefined);
   const [isFetching, setIsFetching] = useState<boolean>(false);
 
   const runFetch = useCallback(async () => {
     if (!enabled) return;
     setIsFetching(true);
     try {
-      const result = await fnRef.current();
-      client.setQueryData(keyRef.current, result);
+      const result = await client.fetchQuery<TData>(keyRef.current, () => fnRef.current());
+      if (!mountedRef.current) return;
       setData(result);
       setError(null);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
-      setIsLoading(false);
-      setIsFetching(false);
+      if (mountedRef.current) { setIsLoading(false); setIsFetching(false); }
     }
   }, [client, enabled]);
 
   useEffect(() => {
     const cached = client.getQueryData<TData>(keyRef.current);
-    if (cached !== undefined) setData(cached);
+    setData(cached);
     if (!enabled) {
       setIsLoading(false);
       return;
     }
+    if (cached === undefined) setIsLoading(true);
     void runFetch();
   }, [client, enabled, keyStr, runFetch]);
 
   useEffect(() => {
-    return client.subscribe((prefix) => {
+    return client.subscribe((kind, prefix) => {
       if (!enabled) return;
       if (!prefix || keyStartsWith(keyRef.current, prefix)) {
-        const cached = client.getQueryData<TData>(keyRef.current);
-        if (cached !== undefined) setData(cached);
+        if (kind === 'data') {
+          if (serializeKey(keyRef.current) === (prefix ? serializeKey(prefix) : '')) {
+            const cached = client.getQueryData<TData>(keyRef.current);
+            if (cached !== undefined) {
+              setData(cached);
+              setIsLoading(false);
+            }
+          }
+          return;
+        }
         void runFetch();
       }
     });
@@ -187,14 +211,7 @@ export function useQuery<TData>(options: UseQueryOptions<TData>): UseQueryResult
     return () => window.clearInterval(timer);
   }, [enabled, options.refetchInterval, runFetch]);
 
-  return {
-    data,
-    error,
-    isLoading,
-    isFetching,
-    isError: error !== null,
-    refetch: runFetch,
-  };
+  return { data, error, isLoading, isFetching, isError: error !== null, refetch: runFetch };
 }
 
 export interface UseMutationOptions<TData, TVariables> {
@@ -259,14 +276,5 @@ export function useMutation<TData = unknown, TVariables = void>(
     setIsSuccess(false);
   }, []);
 
-  return {
-    data,
-    error,
-    isPending,
-    isError: error !== null,
-    isSuccess,
-    mutate,
-    mutateAsync,
-    reset,
-  };
+  return { data, error, isPending, isError: error !== null, isSuccess, mutate, mutateAsync, reset };
 }

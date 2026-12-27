@@ -13,7 +13,8 @@ from sqlalchemy import func
 
 from app.core.database import db_manager
 from app.core.storage import storage_manager, to_posix_rel
-from app.models import ActionInboxItem, Artifact, Project, Task
+from app.models import ActionInboxItem, AgentRun, Artifact, Event, Project, Task, VerificationRun
+from app.services.pipeline_coordinator import pipeline_coordinator
 from app.services.document_ingestor import (
     ScannedDocumentEmptyError,
     UnsupportedDocumentError,
@@ -80,12 +81,16 @@ def projects_overview() -> dict[str, Any]:
     with db_manager.session() as db:
         projects = db.query(Project).order_by(Project.id.desc()).all()
         pids = [p.id for p in projects]
-        task_counts: dict[int, int] = {}
+        tasks_by_pid: dict[int, list[Task]] = {pid: [] for pid in pids}
         inbox_counts: dict[int, int] = {}
         art_counts: dict[int, int] = {}
+        token_totals: dict[int, int] = {}
+        last_verify: dict[int, str] = {}
+        last_event: dict[int, Event] = {}
+        last_err: dict[int, str] = {}
         if pids:
-            for pid, cnt in db.query(Task.project_id, func.count(Task.id)).filter(Task.project_id.in_(pids)).group_by(Task.project_id).all():
-                task_counts[pid] = int(cnt)
+            for t in db.query(Task).filter(Task.project_id.in_(pids)).order_by(Task.id.asc()).all():
+                tasks_by_pid[t.project_id].append(t)
             for pid, cnt in (
                 db.query(ActionInboxItem.project_id, func.count(ActionInboxItem.id))
                 .filter(ActionInboxItem.project_id.in_(pids), ActionInboxItem.status == "open")
@@ -95,18 +100,56 @@ def projects_overview() -> dict[str, Any]:
                 inbox_counts[pid] = int(cnt)
             for pid, cnt in db.query(Artifact.project_id, func.count(Artifact.id)).filter(Artifact.project_id.in_(pids)).group_by(Artifact.project_id).all():
                 art_counts[pid] = int(cnt)
-        return {
-            "total": len(projects),
-            "items": [
+            for r in db.query(AgentRun).filter(AgentRun.project_id.in_(pids)).order_by(AgentRun.id.desc()).all():
+                token_totals[r.project_id] = token_totals.get(r.project_id, 0) + int(r.input_tokens or 0) + int(r.output_tokens or 0)
+                if r.status == "failed" and r.error_message and r.project_id not in last_err:
+                    last_err[r.project_id] = r.error_message[:160]
+            for v in db.query(VerificationRun).filter(VerificationRun.project_id.in_(pids)).order_by(VerificationRun.id.desc()).all():
+                last_verify.setdefault(v.project_id, v.status)
+            for e in db.query(Event).filter(Event.project_id.in_(pids)).order_by(Event.id.desc()).limit(300).all():
+                if e.project_id is not None and e.project_id not in last_event:
+                    last_event[e.project_id] = e
+
+        items: list[dict[str, Any]] = []
+        for p in projects:
+            ptasks = tasks_by_pid.get(p.id, [])
+            completed_cnt = sum(1 for t in ptasks if t.status == "completed")
+            open_inbox = inbox_counts.get(p.id, 0)
+            active_t = next((t for t in ptasks if t.status == "running"), None)
+            failed_t = next((t for t in ptasks if t.status == "failed"), None)
+            review_t = next((t for t in ptasks if t.status == "awaiting_review"), None)
+            is_bg = pipeline_coordinator.is_project_running(p.id)
+            if is_bg or active_t is not None:
+                c_status = "running"
+            elif open_inbox > 0 or review_t is not None:
+                c_status = "waiting_human"
+            elif failed_t is not None:
+                c_status = "failed"
+            elif p.lifecycle_status == "paused":
+                c_status = "paused"
+            elif ptasks and completed_cnt == len(ptasks):
+                c_status = "completed"
+            else:
+                c_status = "idle"
+            ev = last_event.get(p.id)
+            items.append(
                 {
                     **_project_dict(p),
-                    "task_count": task_counts.get(p.id, 0),
-                    "open_inbox_count": inbox_counts.get(p.id, 0),
+                    "computed_status": c_status,
+                    "task_count": len(ptasks),
+                    "completed_task_count": completed_cnt,
+                    "open_inbox_count": open_inbox,
                     "artifact_count": art_counts.get(p.id, 0),
+                    "active_task_title": active_t.title if active_t else (review_t.title if review_t else ""),
+                    "active_agent_role": active_t.role if active_t else "",
+                    "total_tokens": token_totals.get(p.id, 0),
+                    "last_verification_status": last_verify.get(p.id, ""),
+                    "latest_activity_summary": ev.summary if ev else "",
+                    "latest_activity_at": ev.created_at.isoformat() if (ev and ev.created_at) else None,
+                    "error_summary": last_err.get(p.id, "") if c_status == "failed" else "",
                 }
-                for p in projects
-            ],
-        }
+            )
+        return {"total": len(projects), "items": items}
 
 
 @router.post("", status_code=201)

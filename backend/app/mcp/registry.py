@@ -228,8 +228,12 @@ class PlatformMcpTools:
         blocking_questions: list[dict[str, Any]],
         assumptions: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """requirement 角色专用：结构化上报阻塞盲区与常规默认假设（零正则决策）。"""
-        _require_role(self.ctx, {"requirement"}, "report_clarifications")
+        """任意研发阶段角色均可调用：结构化上报需求阻塞盲区或跨平台环境硬限制。"""
+        _require_role(
+            self.ctx,
+            {"requirement", "architect", "prototype", "developer", "fixer", "doc_sync"},
+            "report_clarifications",
+        )
         will_pause = len(blocking_questions) > 0
         if self.ctx.run_id:
             with db_manager.session() as db:

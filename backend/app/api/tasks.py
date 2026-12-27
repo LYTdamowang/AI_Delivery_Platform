@@ -46,15 +46,21 @@ def get_task_diff(task_id: int) -> dict[str, Any]:
 
 
 @router.post("/tasks/{task_id}/review")
-def submit_task_review(task_id: int, payload: TaskReviewRequest) -> dict[str, Any]:
+async def submit_task_review(task_id: int, payload: TaskReviewRequest) -> dict[str, Any]:
     try:
-        return review_task(task_id, payload.action, payload.note)
+        res = review_task(task_id, payload.action, payload.note)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except WorktreeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    with db_manager.session() as db:
+        t = db.get(Task, task_id)
+        pid = t.project_id if t else None
+    if pid is not None and payload.action in ("approve", "approve_expand_scope", "discard_extra", "reject"):
+        res["auto_resumed"] = pipeline_coordinator.resume_if_auto_pilot(pid)
+    return res
 
 
 @router.post("/tasks/{task_id}/steer")

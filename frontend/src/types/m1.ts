@@ -14,6 +14,17 @@ export interface CodexProfileInfo {
   model_provider: string;
 }
 
+export interface CodexApiProfile {
+  id: string;
+  name: string;
+  base_url: string;
+  model: string;
+  wire_api: string;
+  has_api_key: boolean;
+  api_key_masked: string;
+  updated_at?: string | null;
+}
+
 export interface CodexDiscovery {
   config_path: string;
   exists: boolean;
@@ -28,7 +39,9 @@ export interface CodexDiscovery {
 export interface CodexCliStatus {
   installed: boolean;
   authenticated: boolean;
+  oauth_authenticated?: boolean;
   auth_mode?: 'chatgpt_oauth' | 'third_party_api' | string;
+  connection_mode?: 'chatgpt_oauth' | 'custom_api' | string;
   effective_provider?: string;
   effective_model?: string;
   version: string;
@@ -37,14 +50,18 @@ export interface CodexCliStatus {
 }
 
 export interface CodexSettings {
-  executor: 'app_server' | 'exec' | 'mock' | string;
+  executor: 'app_server' | 'exec' | string;
   cli_path: string;
   approval_policy: 'on-request' | 'untrusted' | 'never' | string;
   max_concurrency: number;
+  connection_mode: 'chatgpt_oauth' | 'custom_api' | string;
+  api_source: 'platform_profile' | 'codex_config' | string;
+  active_profile_id: string;
   model_provider: string;
   model: string;
   status: CodexCliStatus;
   discovery?: CodexDiscovery;
+  profiles?: CodexApiProfile[];
 }
 
 export interface CodexTestResult {
@@ -77,7 +94,7 @@ export interface InboxItem {
   project_id: number;
   task_id: number | null;
   agent_run_id: number | null;
-  item_type: 'clarification' | 'approval' | 'circuit_breaker' | 'final_acceptance' | string;
+  item_type: 'clarification' | 'approval' | 'scope_conflict' | 'circuit_breaker' | 'final_acceptance' | string;
   status: string;
   title: string;
   payload: Record<string, unknown>;
@@ -85,19 +102,36 @@ export interface InboxItem {
   created_at: string | null;
 }
 
+export type ProjectComputedStatus =
+  | 'running'
+  | 'waiting_human'
+  | 'failed'
+  | 'paused'
+  | 'completed'
+  | 'idle';
+
 export interface ProjectSummary {
   id: number;
   name: string;
   slug: string;
   lifecycle_status: string;
+  computed_status?: ProjectComputedStatus;
   current_phase: string;
   autonomy_mode: string;
   showcase_profile: string;
   priority: number;
   repo_rel_path: string;
   task_count?: number;
+  completed_task_count?: number;
   open_inbox_count?: number;
   artifact_count?: number;
+  active_task_title?: string;
+  active_agent_role?: string;
+  total_tokens?: number;
+  last_verification_status?: string;
+  latest_activity_summary?: string;
+  latest_activity_at?: string | null;
+  error_summary?: string;
   created_at: string | null;
 }
 

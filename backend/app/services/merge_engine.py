@@ -128,40 +128,26 @@ def extract_commit_split_diff(repo_path: Path, sha: str, declared: list[str] | N
     ]
 
 
+def _empty_or_merged_diff(task: Task, repo_path: Path, base_ref: str, declared: list[str], healed: list[str]) -> dict[str, Any]:
+    files = extract_commit_split_diff(repo_path, task.merged_commit_sha, declared, healed) if task.merged_commit_sha else []
+    return {"task_id": task.id, "task_key": task.task_key, "base_ref": base_ref, "worktree_alive": False, "files_scope": declared, "healed_scope": healed, "out_of_scope_files": [f["path"] for f in files if f["scope_status"] == "out_of_scope"], "files": files}
+
+
 def inspect_task_diff(task_id: int) -> dict[str, Any]:
     """生成任务相对基准分支的结构化双栏 Diff（标注 scope_status）。"""
     task, _proj, repo_path, wt_path = _load_task_and_repo(task_id)
     base_ref = task.base_commit_sha or "main"
-    declared = list(task.files_scope or [])
-    healed = list(task.healed_scope or [])
-
+    declared, healed = list(task.files_scope or []), list(task.healed_scope or [])
     if wt_path is None or not wt_path.exists():
-        # 已合并清理 Worktree：用 <sha>^1 <sha> 精确还原 --no-ff Merge Commit 历史双栏 Diff
-        if task.merged_commit_sha:
-            files = extract_commit_split_diff(repo_path, task.merged_commit_sha, declared, healed)
-            return {
-                "task_id": task.id,
-                "task_key": task.task_key,
-                "base_ref": base_ref,
-                "worktree_alive": False,
-                "files_scope": declared,
-                "healed_scope": healed,
-                "out_of_scope_files": [f["path"] for f in files if f["scope_status"] == "out_of_scope"],
-                "files": files,
-            }
-        return {
-            "task_id": task.id,
-            "task_key": task.task_key,
-            "base_ref": base_ref,
-            "worktree_alive": False,
-            "files_scope": declared,
-            "healed_scope": healed,
-            "out_of_scope_files": [],
-            "files": [],
-        }
-
-    worktree_guard.verify_worktree(wt_path, repo_path, quarantine=True)
-    names = _collect_changed_paths(wt_path, repo_path, base_ref)
+        return _empty_or_merged_diff(task, repo_path, base_ref, declared, healed)
+    try:
+        worktree_guard.verify_worktree(wt_path, repo_path, quarantine=False)
+        names = _collect_changed_paths(wt_path, repo_path, base_ref)
+    except WorktreeError:
+        task_ref, _p, _r, _w = _load_task_and_repo(task_id)
+        if task_ref.merged_commit_sha:
+            return _empty_or_merged_diff(task_ref, repo_path, base_ref, declared, healed)
+        raise
     files: list[dict[str, Any]] = []
     for name in names:
         diff_cp = _run_git_raw(wt_path, ["diff", base_ref, "--", name])
@@ -312,14 +298,19 @@ def merge_task_worktree(task_id: int) -> dict[str, Any]:
     except WorktreeCorruptedError:
         raise
 
-    worktree_guard.remove_worktree(wt_path, repo_path, branch_name=branch, delete_branch=True)
+    # 先提交完成态与清理 worktree_rel_path，防止 Windows WinError 32 阻塞并发 Diff 读取导致状态撕裂
     with db_manager.session() as db:
         row = db.get(Task, task_id)
         if row is not None:
             row.status = "completed"
             row.merged_commit_sha = sha
+            row.worktree_rel_path = None
             row.completed_at = datetime.now(UTC)
             db.commit()
+    try:
+        worktree_guard.remove_worktree(wt_path, repo_path, branch_name=branch, delete_branch=True)
+    except (OSError, WorktreeError) as exc:
+        event_bus.publish("worktree.cleanup_deferred", f"任务 {task.task_key} 已合并，Worktree 延迟清理：{exc}", project_id=task.project_id, task_id=task.id, severity="warning", actor="MergeEngine")
 
     event_bus.publish(
         "task.merged",

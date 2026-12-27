@@ -17,6 +17,7 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -220,6 +221,8 @@ class WorktreeGuard:
                 return wt, branch
             except WorktreeCorruptedError:
                 _run_git(repo, ["worktree", "prune"], ceiling_dirs=(repo.parent,))
+            if wt.exists():
+                shutil.rmtree(wt, ignore_errors=True)
 
         wt.parent.mkdir(parents=True, exist_ok=True)
         cp = _run_git(
@@ -365,7 +368,17 @@ class WorktreeGuard:
         if wt.exists():
             cp = _run_git(repo, ["worktree", "remove", "--force", str(wt)], ceiling_dirs=(repo.parent,))
             if cp.returncode != 0 and wt.exists():
-                shutil.rmtree(wt, onerror=_clear_readonly)
+                last_exc: Exception | None = None
+                for attempt in range(5):
+                    try:
+                        shutil.rmtree(wt, onerror=_clear_readonly)
+                        last_exc = None
+                        break
+                    except PermissionError as exc:
+                        last_exc = exc
+                        time.sleep(0.15 * (attempt + 1))
+                if last_exc is not None and wt.exists():
+                    raise WorktreeError(f"移除 Worktree 受阻（文件仍被占用）: {wt}") from last_exc
             if wt.exists():
                 raise WorktreeError(f"移除 Worktree 失败: {wt}")
         _run_git(repo, ["worktree", "prune"], ceiling_dirs=(repo.parent,))

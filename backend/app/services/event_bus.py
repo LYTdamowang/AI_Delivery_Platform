@@ -12,6 +12,7 @@ import asyncio
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, AsyncGenerator
 
 from app.core.database import db_manager
@@ -35,6 +36,7 @@ class EventBus:
         self._subscribers: set[int] = set()
         self._registry: dict[int, _Subscriber] = {}
         self._next_sub_id = 1
+        self._next_ephemeral_id = -1
         self._shutting_down = False
 
     @property
@@ -127,6 +129,39 @@ class EventBus:
             db.commit()
             db.refresh(row)
             event = EventRead.model_validate(row)
+        self._broadcast(event)
+        return event
+
+    def publish_ephemeral(
+        self,
+        event_type: str,
+        summary: str,
+        *,
+        project_id: int | None = None,
+        task_id: int | None = None,
+        agent_run_id: int | None = None,
+        severity: str = "info",
+        actor: str = "codex",
+        details: dict[str, Any] | None = None,
+    ) -> EventRead:
+        """仅内存直推高频流式增量（零 SQLite 写入，负 ID 区分持久化事件）。"""
+        with self._lock:
+            eid = self._next_ephemeral_id
+            self._next_ephemeral_id -= 1
+        event = EventRead(
+            id=eid,
+            project_id=project_id,
+            task_id=task_id,
+            agent_run_id=agent_run_id,
+            event_type=event_type,
+            severity=severity,
+            actor=actor,
+            summary=summary,
+            why_reason="",
+            next_action="",
+            details=dict(details or {}),
+            created_at=datetime.now(UTC),
+        )
         self._broadcast(event)
         return event
 

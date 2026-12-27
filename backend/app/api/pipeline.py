@@ -56,7 +56,7 @@ def pause_pipeline(project_id: int) -> dict[str, Any]:
 
 
 @router.post("/{project_id}/pipeline/recover")
-def recover_pipeline(project_id: int) -> dict[str, Any]:
+async def recover_pipeline(project_id: int, auto_start: bool = Query(default=False)) -> dict[str, Any]:
     """对账并恢复因异常中断或挂起失败的任务（不回退已 completed 任务）。"""
     with db_manager.session() as db:
         proj = db.get(Project, project_id)
@@ -97,7 +97,11 @@ def recover_pipeline(project_id: int) -> dict[str, Any]:
         next_action="重新启动流水线即可继续执行",
         details={"recovered_task_ids": recovered},
     )
-    return {"project_id": project_id, "recovered_task_ids": recovered}
+    started = False
+    if auto_start:
+        pipeline_coordinator.start_background(project_id)
+        started = True
+    return {"project_id": project_id, "recovered_task_ids": recovered, "started": started}
 
 
 @router.post("/{project_id}/revisions", status_code=201)

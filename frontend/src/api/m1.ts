@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from './client';
 import type {
+  CodexApiProfile,
   CodexQuotaSummary,
   CodexSettings,
   CodexTestResult,
   DocumentToc,
   InboxItem,
   ProjectSummary,
-  RunLogEntry,
 } from '../types/m1';
 
 export const m1Keys = {
@@ -16,7 +16,6 @@ export const m1Keys = {
   inbox: ['inbox', 'open'] as const,
   projects: ['projects', 'overview'] as const,
   projectToc: (id: number) => ['projects', id, 'toc'] as const,
-  runLogs: (runId: number) => ['runs', runId, 'logs'] as const,
 };
 
 export function useCodexSettings() {
@@ -29,13 +28,87 @@ export function useCodexSettings() {
 export function useUpdateCodexSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: Partial<Pick<CodexSettings, 'executor' | 'cli_path' | 'approval_policy' | 'max_concurrency' | 'model_provider' | 'model'>>) =>
+    mutationFn: (
+      payload: Partial<
+        Pick<
+          CodexSettings,
+          | 'executor'
+          | 'cli_path'
+          | 'approval_policy'
+          | 'max_concurrency'
+          | 'connection_mode'
+          | 'api_source'
+          | 'active_profile_id'
+          | 'model_provider'
+          | 'model'
+        >
+      >,
+    ) =>
       apiRequest<CodexSettings>('/settings/codex', {
         method: 'PUT',
         body: JSON.stringify(payload),
       }),
     onSuccess: (next) => {
       qc.setQueryData(m1Keys.codexSettings, next);
+      void qc.invalidateQueries({ queryKey: m1Keys.codexQuota });
+    },
+  });
+}
+
+export function useSaveApiProfile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      id?: string;
+      name: string;
+      base_url: string;
+      api_key?: string;
+      model: string;
+      activate?: boolean;
+    }) =>
+      apiRequest<{ profile: CodexApiProfile; settings: CodexSettings }>('/settings/codex/profiles', {
+        method: 'POST',
+        body: JSON.stringify({ ...payload, wire_api: 'responses' }),
+      }),
+    onSuccess: (res) => {
+      qc.setQueryData(m1Keys.codexSettings, res.settings);
+      void qc.invalidateQueries({ queryKey: m1Keys.codexQuota });
+    },
+  });
+}
+
+export function useDeleteApiProfile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (profileId: string) =>
+      apiRequest<{ deleted: boolean; settings: CodexSettings }>(`/settings/codex/profiles/${encodeURIComponent(profileId)}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (res) => {
+      qc.setQueryData(m1Keys.codexSettings, res.settings);
+    },
+  });
+}
+
+export function useStartOAuthLogin() {
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ ok: boolean; auth_url: string; login_id: string; error: string }>('/settings/codex/oauth/login', {
+        method: 'POST',
+      }),
+  });
+}
+
+export function useOAuthLogout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ ok: boolean; error: string; settings: CodexSettings }>('/settings/codex/oauth/logout', {
+        method: 'POST',
+      }),
+    onSuccess: (res) => {
+      qc.setQueryData(m1Keys.codexSettings, res.settings);
+      void qc.invalidateQueries({ queryKey: m1Keys.codexQuota });
     },
   });
 }
@@ -65,10 +138,20 @@ export function useInboxItems() {
 export function useResolveInboxItem() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, decision, note }: { id: number; decision: string; note?: string }) =>
+    mutationFn: ({
+      id,
+      decision,
+      note,
+      answers,
+    }: {
+      id: number;
+      decision: string;
+      note?: string;
+      answers?: Record<string, unknown>;
+    }) =>
       apiRequest(`/inbox/${id}/resolve`, {
         method: 'POST',
-        body: JSON.stringify({ decision, note: note ?? '' }),
+        body: JSON.stringify({ decision, note: note ?? '', answers: answers ?? {} }),
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: m1Keys.inbox });
@@ -87,7 +170,12 @@ export function useProjectsOverview() {
 export function useCreateProject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { name: string; autonomy_mode: string; showcase_profile: string; requirement_text?: string }) =>
+    mutationFn: (payload: {
+      name: string;
+      autonomy_mode: string;
+      showcase_profile: string;
+      requirement_text?: string;
+    }) =>
       apiRequest<ProjectSummary>('/projects', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -101,7 +189,10 @@ export function useCreateProject() {
 export function useProjectTocs(projectId: number) {
   return useQuery({
     queryKey: m1Keys.projectToc(projectId),
-    queryFn: () => apiRequest<{ project_id: number; documents: DocumentToc[] }>(`/projects/${projectId}/requirements/toc`),
+    queryFn: () =>
+      apiRequest<{ project_id: number; documents: DocumentToc[] }>(
+        `/projects/${projectId}/requirements/toc`,
+      ),
     enabled: projectId > 0,
   });
 }
@@ -124,30 +215,4 @@ export async function uploadRequirementFile(projectId: number, file: File) {
     throw new Error(detail);
   }
   return res.json();
-}
-
-export function useTriggerProbeRun(projectId: number) {
-  return useMutation({
-    mutationFn: (payload: { prompt: string; phase: string; agent_role: string; executor_kind?: string }) =>
-      apiRequest<{
-        run_id: number;
-        task_id: number;
-        status: string;
-        thread_id: string | null;
-        output: string;
-        error_message: string;
-        context_manifest: Record<string, unknown>;
-      }>(`/projects/${projectId}/probe-run`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }),
-  });
-}
-
-export function useRunLogs(runId: number | null) {
-  return useQuery({
-    queryKey: m1Keys.runLogs(runId ?? 0),
-    queryFn: () => apiRequest<{ run_id: number; total: number; entries: RunLogEntry[] }>(`/runs/${runId}/logs`),
-    enabled: Boolean(runId),
-  });
 }

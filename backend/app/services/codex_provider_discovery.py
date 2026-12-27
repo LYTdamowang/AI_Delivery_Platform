@@ -22,9 +22,9 @@ model = "deepseek-chat"
 name = "DeepSeek API"
 base_url = "https://api.deepseek.com/v1"
 env_key = "DEEPSEEK_API_KEY"
-wire_api = "chat"
+wire_api = "responses"
 
-# 如需兼容 Responses API（例如 OpenRouter / 自定义网关），可将 wire_api 设为 "responses"
+# Codex CLI 0.180+ 已要求统一使用 wire_api = "responses"
 [model_providers.openrouter]
 name = "OpenRouter"
 base_url = "https://openrouter.ai/api/v1"

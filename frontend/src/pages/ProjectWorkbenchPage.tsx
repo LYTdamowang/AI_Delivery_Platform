@@ -1,37 +1,48 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, FileText, GitBranch, Terminal } from 'lucide-react';
+import { ArrowLeft, BarChart3, GitBranch, MessageSquare, Package } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '../api/client';
+import { useProjectConversation } from '../api/conversation';
 import { useProjectDag } from '../api/m2';
-import PhaseProgressBar from '../components/workflow/PhaseProgressBar';
-import TaskDagFlow from '../components/workflow/TaskDagFlow';
-import TaskDiffViewer from '../components/review/TaskDiffViewer';
+import { useEventStream } from '../hooks/useEventStream';
 import ArtifactExplorerPanel from '../components/artifacts/ArtifactExplorerPanel';
 import DeliveryExportPanel from '../components/artifacts/DeliveryExportPanel';
-import M1ContextAndRunSandbox from '../components/terminal/M1ContextAndRunSandbox';
+import EfficiencyMetricsPanel from '../components/metrics/EfficiencyMetricsPanel';
+import TaskDiffViewer from '../components/review/TaskDiffViewer';
+import ProjectCodexConsole from '../components/terminal/ProjectCodexConsole';
+import PhaseProgressBar from '../components/workflow/PhaseProgressBar';
+import ProjectStageSidebar from '../components/workflow/ProjectStageSidebar';
 import type { ProjectSummary } from '../types/m1';
 
-type TabKey = 'pipeline' | 'diff' | 'artifacts' | 'delivery' | 'sandbox';
+type TabKey = 'console' | 'changes' | 'deliverables' | 'metrics';
 
 export default function ProjectWorkbenchPage() {
   const { projectId } = useParams();
   const idNum = Number(projectId ?? 0);
-  const [tab, setTab] = useState<TabKey>('pipeline');
+  const [tab, setTab] = useState<TabKey>('console');
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
 
+  const { liveDeltas } = useEventStream(idNum > 0 ? idNum : undefined);
   const { data: project } = useQuery({
     queryKey: ['project', idNum, 'detail'],
     queryFn: () => apiRequest<ProjectSummary>(`/projects/${idNum}`),
     enabled: idNum > 0,
   });
   const { data: dag } = useProjectDag(idNum);
+  const { data: conv } = useProjectConversation(idNum);
+
   const nodes = dag?.nodes ?? [];
   const edges = dag?.edges ?? [];
 
   useEffect(() => {
     if (nodes.length > 0 && (selectedTaskId === null || !nodes.some((n) => n.id === selectedTaskId))) {
-      setSelectedTaskId(nodes[nodes.length - 1].id);
+      const preferred =
+        nodes.find((n) => n.status === 'running') ??
+        nodes.find((n) => n.status === 'awaiting_review') ??
+        nodes.find((n) => n.status === 'failed') ??
+        nodes[nodes.length - 1];
+      setSelectedTaskId(preferred.id);
     }
   }, [nodes, selectedTaskId]);
 
@@ -45,76 +56,43 @@ export default function ProjectWorkbenchPage() {
     );
   }
 
+  const tabs: Array<{ key: TabKey; label: string; icon: typeof MessageSquare }> = [
+    { key: 'console', label: '实时对话与执行', icon: MessageSquare },
+    { key: 'changes', label: '代码变更与 Git', icon: GitBranch },
+    { key: 'deliverables', label: '交付产物与展厅', icon: Package },
+    { key: 'metrics', label: '项目效能度量', icon: BarChart3 },
+  ];
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <header className="space-y-2">
-        <Link
-          to="/"
-          className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900"
-        >
+        <Link to="/" className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900">
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>返回全局收件箱与看板</span>
+          <span>返回受管项目</span>
         </Link>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">
-              {project?.name ?? `项目工作台 #${idNum}`}
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate">
+              {project?.name ?? `项目 #${idNum}`}
             </h1>
             <p className="text-xs text-slate-500 mt-0.5 font-mono">
-              #{idNum} · 阶段：{project?.current_phase ?? 'requirements'} · 形态：{project?.showcase_profile ?? 'web_app'}
+              #{idNum} · 形态：{project?.showcase_profile ?? 'web_app'} · 巡航：{project?.autonomy_mode ?? 'auto_pilot'}
             </p>
           </div>
-          <div className="flex gap-1.5 bg-slate-100 p-1 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setTab('pipeline')}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                tab === 'pipeline' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              <GitBranch className="w-3.5 h-3.5" />
-              <span>DAG 流水线</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('diff')}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                tab === 'diff' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>双栏 Diff 评审</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('artifacts')}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                tab === 'artifacts' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>产物与质检证据</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('delivery')}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                tab === 'delivery' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>交付与展厅</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('sandbox')}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                tab === 'sandbox' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              <Terminal className="w-3.5 h-3.5" />
-              <span>需求与探针沙箱</span>
-            </button>
+          <div className="flex gap-1 bg-slate-100 p-1 rounded-lg overflow-x-auto">
+            {tabs.map(({ key, label, icon: Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+                  tab === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
           </div>
         </div>
       </header>
@@ -122,39 +100,65 @@ export default function ProjectWorkbenchPage() {
       <PhaseProgressBar
         projectId={idNum}
         currentPhase={project?.current_phase ?? 'requirements'}
-        autonomyMode={project?.autonomy_mode ?? 'auto_pilot'}
+        isRunning={Boolean(conv?.is_running)}
+        tasks={nodes}
+        openInboxCount={conv?.open_inbox.length ?? 0}
       />
 
-      {tab === 'pipeline' && (
-        <div className="space-y-4">
-          <TaskDagFlow
+      {tab === 'console' && (
+        <div className="workbench-split">
+          <ProjectCodexConsole projectId={idNum} liveDeltas={liveDeltas} />
+          <ProjectStageSidebar
+            projectId={idNum}
             nodes={nodes}
             edges={edges}
             selectedTaskId={selectedTaskId}
-            onSelect={(tid) => {
+            onSelectTask={(tid) => {
               setSelectedTaskId(tid);
-              setTab('diff');
+              setTab('changes');
             }}
           />
-          {selectedTask && <TaskDiffViewer projectId={idNum} task={selectedTask} />}
         </div>
       )}
 
-      {tab === 'diff' && (
-        selectedTask ? (
-          <TaskDiffViewer projectId={idNum} task={selectedTask} />
-        ) : (
-          <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500 text-center">
-            请先启动流水线或在 DAG 图中选择一个任务节点。
-          </div>
-        )
+      {tab === 'changes' && (
+        <div className="space-y-4">
+          {nodes.length > 0 && (
+            <div className="flex gap-1.5 flex-wrap">
+              {nodes.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => setSelectedTaskId(n.id)}
+                  className={`px-2.5 py-1 text-xs rounded-lg border whitespace-nowrap ${
+                    selectedTaskId === n.id
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {n.task_key} · {n.status}
+                </button>
+              ))}
+            </div>
+          )}
+          {selectedTask ? (
+            <TaskDiffViewer projectId={idNum} task={selectedTask} />
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500 text-center">
+              暂无任务变更，请在「实时对话与执行」启动项目。
+            </div>
+          )}
+        </div>
       )}
 
-      {tab === 'artifacts' && <ArtifactExplorerPanel projectId={idNum} />}
+      {tab === 'deliverables' && (
+        <div className="space-y-4">
+          <DeliveryExportPanel projectId={idNum} />
+          <ArtifactExplorerPanel projectId={idNum} />
+        </div>
+      )}
 
-      {tab === 'delivery' && <DeliveryExportPanel projectId={idNum} />}
-
-      {tab === 'sandbox' && <M1ContextAndRunSandbox projectId={idNum} />}
+      {tab === 'metrics' && <EfficiencyMetricsPanel projectId={idNum} />}
     </div>
   );
 }

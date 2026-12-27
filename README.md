@@ -1,14 +1,15 @@
-# AI Delivery Platform V2.0
+# AI Delivery Platform V2.1
 
-面向单人/小团队的 **Agent 流水线自主交付平台**（`Agent 自主执行为主，人工验证与关键决策为辅`）。全面吸收 V1 失败教训重建，做到物理目录隔离、无损超长上下文、进程树内核清理、双层独立质检、每步留痕封板与免环境离线交付展厅。
+面向单人/小团队的 **Agent 流水线自主交付平台**（`Agent 自主执行为主，人工验证与关键决策为辅`）。全面吸收 V1 失败教训与 V2.0 实机体验反馈重建：自适应响应式布局、以受管项目为主体的总览看板、类 Codex App 的项目实时对话与执行控制台、ChatGPT OAuth 与自定义 API Key 双模式清晰分离、物理目录隔离与无损上下文。
 
 ## 核心架构亮点
 
+- **响应式项目工作台与实时 Codex 对话控制台**：自动适配不同屏幕尺寸（侧栏可收起，窄屏抽屉菜单）；首页以受管项目卡片为主体（含进度、实时状态、Token/产物/质检摘要与条件待办）；项目页内直接流式呈现思考、命令输出、文件改动、内联审批/提问与 `turn/steer` 实时插话。
+- **双模式 Codex 连接管理**：明确分离 **模式一：ChatGPT 官方账号 OAuth 登录** 与 **模式二：自定义 / 第三方 API Key**（平台托管隔离存储于 `DATA_ROOT/db/codex_api_profiles.json`，前端脱敏零明文泄露，并兼容 `codex-cli 0.180+` `wire_api = "responses"`）。
 - **物理隔离与零污染**：平台源码与运行数据彻底分离（Windows 默认 `D:\AI_Delivery_Data`，网页可配且运行期锁防热切）；客户代码 `src/runs/` 不再与平台日志撞车。
-- **无损上下文与 10 工具只读 MCP**：`PyMuPDF`/`python-docx`/`openpyxl` 离线转 `.extracted.md` + `toc.json`；空白扫描 PDF 硬拦截；超长文档/规则零截断切片。
-- **单脑 6 阶段流水线 + DAG 调度**：默认 `auto_pilot` 全自动巡航；Kahn 环检测、串行越界自动愈合（`P-11`）、Pre-merge `git rebase` 安全合并（`P-12`）、打回 `codex_thread_id` 续跑与 Tree Hash 防零改动校验（`P-14`）。
-- **双层无人质检与阶段自动封板**：独立 `VerificationRunner` 实跑真实构建/测试退出码与 JUnit XML 签发 `evidence_sha256`（防伪造报告 `P-15`），`Pillow` 防白屏校验（`P-16`），`error_fingerprint` 熔断（`P-17`），阶段自动产出报告与 `stage/0x-*` Git Tag。
-- **双层离线展厅与双轨导出**：免环境零外链 `delivery-showcase.html`（支持 `web_app` / `mobile_app` / `backend_api` / `cli_or_agent` 四类交互展品）、对客洁净包 vs 审计归档包、密钥阻断扫描（`P-20`）、可选原生 `git push`。
+- **无损上下文与 10 工具只读 MCP**：`PyMuPDF`/`python-docx`/`openpyxl` 离线转 `.extracted.md` + `toc.json`；空白扫描 PDF 硬拦截；超长文档/规则零截断切片；启动 `codex app-server` 时自动注入平台 MCP。
+- **单脑 6 阶段流水线 + DAG 调度**：默认 `auto_pilot` 全自动巡航；Agent 自主适配工作区依赖并可主动上报 OS 硬限制；Kahn 环检测、串行越界自动愈合（`P-11`）、Pre-merge `git rebase` 安全合并（`P-12`）与 Windows `WinError 32` 清理韧性。
+- **双层无人质检与双层离线展厅**：独立 `VerificationRunner` 实跑真实构建/测试退出码与 JUnit XML 签发 `evidence_sha256`（`P-15`），`Pillow` 防白屏校验（`P-16`），阶段自动封板与 `stage/0x-*` Git Tag，免环境离线 `delivery-showcase.html` 与双轨 Zip 导出（`P-20`）。
 
 ## 快速启动
 
